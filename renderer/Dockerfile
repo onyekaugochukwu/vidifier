@@ -33,7 +33,8 @@ RUN /opt/bootstrap/bin/uv pip install -q -r /tmp/requirements.txt \
 
 # ---- Chrome for Testing (same build the pipeline was verified with) + its system libraries ----
 ARG CHROME_VERSION=158.0.8127.88
-RUN npx --yes @puppeteer/browsers@2 install chrome@${CHROME_VERSION} --path /opt/browsers --install-deps \
+RUN apt-get update \
+ && npx --yes @puppeteer/browsers@2 install chrome@${CHROME_VERSION} --path /opt/browsers --install-deps \
  && rm -rf /root/.npm /var/lib/apt/lists/* \
  && /opt/browsers/chrome/linux-${CHROME_VERSION}/chrome-linux64/chrome --version
 # The container is the sandbox: run Chrome with --no-sandbox so it works as any (non-root) user.
