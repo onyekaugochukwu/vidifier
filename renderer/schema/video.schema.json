@@ -447,8 +447,10 @@
               "valueSide": {
                 "enum": [
                   "left",
-                  "right"
-                ]
+                  "right",
+                  "below"
+                ],
+                "description": "where the value is drawn; default right (landscape) or below (vertical)"
               },
               "shape": {
                 "type": "string"

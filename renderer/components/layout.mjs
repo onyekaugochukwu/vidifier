@@ -8,6 +8,9 @@ export const DEFAULT_REGION = { x: 140, y: 270, w: 1640, h: 480 };
 export const DEFAULT_REGION_VERTICAL = { x: 40, y: 200, w: 640, h: 600 };
 
 const halfW = (c) => c.type === 'param-node' ? c.r : c.w / 2;
+// width a data-node's value takes beside the box (27px serif digits ≈ 14px each), 0 when it sits below
+const sideValueW = (c, vertical) => c.type === 'data-node' && c.value !== undefined && (c.valueSide || (vertical ? 'below' : 'right')) !== 'below'
+  ? 22 + String(c.value).length * 14 : 0;
 
 export function autoLayout(scene, comps, { vertical = false } = {}) {
   const nodes = comps.filter(c => NODE.has(c.type));
@@ -62,9 +65,12 @@ export function autoLayout(scene, comps, { vertical = false } = {}) {
   return comps.map(c => {
     if (!NODE.has(c.type)) return c;
     const p = pos.get(c.id);
-    const maxHalf = room.get(c.id) / 2 - 24;
+    const side = sideValueW(c, vertical);
+    const maxHalf = (room.get(c.id) - side) / 2 - 24;
     const shrunk = c.type !== 'param-node' && halfW(c) > maxHalf ? { w: Math.max(140, Math.floor(maxHalf * 2)) } : {};
-    return { ...c, ...shrunk, x: p.x, y: p.y };
+    // centre box + side value together in the cell
+    const shift = side ? Math.round(side / 2) * (c.valueSide === 'left' ? 1 : -1) : 0;
+    return { ...c, ...shrunk, x: p.x + shift, y: p.y };
   });
 }
 

@@ -16,6 +16,9 @@ export const DEFAULTS = {
   'grad-slot': { w: 230, h: 52 },
 };
 
+// data-node values sit beside the box in landscape and under it in vertical (rows there are narrow)
+export const valueSide = (c, th) => c.valueSide || (th?.vertical ? 'below' : 'right');
+
 export function withDefaults(c) {
   const d = { ...(DEFAULTS[c.type] || {}) };
   if (c.type === 'op-node' && c.w === undefined) d.w = autoWidth(c.label);
@@ -73,11 +76,16 @@ export const RENDER = {
     const b = nodeBox(c);
     let h = `<div id="c-${c.id}" class="cmp-group" data-owner="${c.id}" style="opacity:0">` +
       `<div class="node data qa-solid qa-node qa-fit" data-owner="${c.id}" data-node="${c.id}" style="${pos(b)}"><span class="lbl">${esc(c.label)}</span></div>`;
+    const side = valueSide(c, th);
+    let below = b.top + c.h + 6;
     if (c.value !== undefined) {
-      const vp = c.valueSide === 'left' ? { right: W - (b.left - 22), top: c.y - 17 } : { left: b.left + c.w + 22, top: c.y - 17 };
+      const vp = side === 'left' ? { right: W - (b.left - 22), top: c.y - 17 }
+        : side === 'below' ? { left: c.x, top: below, transform: 'translateX(-50%)' }
+        : { left: b.left + c.w + 22, top: c.y - 17 };
       h += `<div class="dval qa-solid" data-owner="${c.id}" style="${pos(vp)}">${esc(c.value)}</div>`;
+      if (side === 'below') below += 38;
     }
-    if (c.shape) h += `<div class="shape qa-solid" data-owner="${c.id}" style="${pos({ left: c.x, top: b.top + c.h + 6, transform: 'translateX(-50%)' })}">${esc(c.shape)}</div>`;
+    if (c.shape) h += `<div class="shape qa-solid" data-owner="${c.id}" style="${pos({ left: c.x, top: below, transform: 'translateX(-50%)' })}">${esc(c.shape)}</div>`;
     return h + `</div>`;
   },
 

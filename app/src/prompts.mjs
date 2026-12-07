@@ -90,7 +90,8 @@ Colors: text, muted, faint, accent (gold), data (green), param (blue), loss (red
 The canvas is 720×1280 (portrait, shown on phones). All sizes stay the same, so space is tight:
 - Title: at most 18 characters. Subtitle: text at x 42, y 100, size subtitle, color muted, at most 34 characters.
 - Graph nodes: leave x/y out. They are laid out TOP TO BOTTOM following forward edges, inside y 200–800.
-  At most 5 rows (longest chain) and at most 2 nodes per row. op-node labels at most 14 characters.
+  At most 5 rows (longest chain) and at most 3 nodes per row; with 3 in a row keep labels at most 10 characters.
+  op-node labels at most 14 characters. data-node values are drawn under the box.
   Avoid "deriv" notes on nodes: they sit on the edge below. Put notes in the lines under the graph instead.
   Edge labels go beside vertical edges: labelDx about 90, labelDy about -16.
 - Lines under the graph: text at x 40, y 840, 882, 924, 966, 1008 (size body, at most 40 characters each).
@@ -207,7 +208,12 @@ const HINTS = {
   timeline: 'An anchor word was not found in the spoken words. Use a word that is actually in that beat\'s "say".',
   compile: 'A component could not be drawn. Check its fields and TeX.',
   qa: 'These come from measuring the rendered frames. Fix them by moving text (x/y), shortening labels or lines, '
-    + 'removing x/y from nodes so they are laid out automatically, splitting a crowded scene into two, or moving edge labels (labelDx/labelDy).',
+    + 'removing x/y from nodes so they are laid out automatically, splitting a crowded scene into two, or moving edge labels (labelDx/labelDy). '
+    + 'How the automatic layout works: a node goes in step N when the longest chain of forward edges leading to it has N edges; '
+    + 'all nodes of one step share a column (landscape) or a row (vertical) and split its width or height evenly. '
+    + 'So when two nodes without x/y overlap, that step has too many nodes or too-long labels/values: shorten them, '
+    + 'drop data-node values, or change the forward edges so the nodes fall in different steps (or split the scene). '
+    + 'Moving x/y does nothing for nodes that have no x/y.',
 };
 
 export function repairMessages(previousMessages, previousContent, stage, problems) {

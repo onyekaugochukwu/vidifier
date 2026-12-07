@@ -101,7 +101,9 @@ export async function runQA(spec, theme, timeline, siteDir, outDir, sceneWindows
   for (const s of spec.scenes) for (const c of s.components) for (const o of c.allowOverlap || []) {
     allow.set(`${c.id}|${o}`, true); allow.set(`${o}|${c.id}`, true);
   }
-  const hasMath = /\$|tex/.test(JSON.stringify(spec.scenes));
+  // param-node symbols and equations are always TeX; elsewhere only $…$ is
+  const hasMath = spec.scenes.some(sc => sc.components.some(c => c.type === 'param-node' || c.type === 'equation'))
+    || /\$[^$]+\$/.test(JSON.stringify(spec.scenes));
 
   const S = theme.canvas.scale || 1;
   const { srv, browser, page } = await openPage(siteDir, theme.canvas.outWidth || W, theme.canvas.outHeight || H);
