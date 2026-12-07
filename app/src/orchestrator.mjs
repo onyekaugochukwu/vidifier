@@ -1,48 +1,55 @@
 // The fixed procedure that turns a brief into a video. No agent: every step, branch and attempt
-// budget is written here. The AI is called in exactly two places, and code checks each answer:
+// budget is written here. The AI is called only in these places, and code checks each answer:
 //
-//   1. draft   brief → JSON {title, spec, compute_py, summary}
-//   2. repair  previous draft + problems found by code → corrected draft
+//   draft    brief → JSON {title, spec, compute_py, summary}
+//   revise   current video + the user's change request (or "make it vertical") → the same JSON
+//   repair   previous answer + problems found by code → corrected JSON
 //
-//   draft ─► check ─(fail, ≤ MAX_SPEC_REPAIRS)─► repair ─► check …
-//     └─ pass ─► preflight build (compute, speech, compile, QA)
+//   draft | revise | saved spec
+//     ─► check ─(fail, ≤ MAX_SPEC_REPAIRS)─► repair ─► check …
+//     └─ pass ─► preflight build (compute, speech, compile, QA, storyboard)
 //                 ├─ fail in compute/bind/timeline/compile/qa (≤ MAX_PREFLIGHT_ROUNDS) ─► repair ─► check …
-//                 └─ pass ─► render + verify ─► done
-// Manual edits follow the same path without any AI repair.
-import { writeFileSync, rmSync, existsSync } from 'node:fs';
+//                 └─ pass ─► version saved ─► review (wait for the user's OK) ─► render + verify ─► done
+// Specs written or edited by hand follow the same path without any AI repair.
+import { writeFileSync, rmSync, existsSync, readFileSync, readdirSync, mkdirSync, copyFileSync } from 'node:fs';
 import { join } from 'node:path';
 import YAML from 'yaml';
 import { config } from './config.mjs';
 import { callJson } from './llm.mjs';
-import { draftMessages, repairMessages } from './prompts.mjs';
-import { normalize, checkDraft } from './checks.mjs';
-import { save, event, jobDir, writeAtomic, readJsonFile, draftPath, hasDraft, QUEUE } from './jobs.mjs';
+import { draftMessages, reviseMessages, repairMessages, VERTICAL_INSTRUCTION } from './prompts.mjs';
+import { normalize, checkDraft, lookOf } from './checks.mjs';
+import { save, event, jobDir, writeAtomic, readJsonFile, draftPath, hasDraft, QUEUE, createJob } from './jobs.mjs';
 
 const REPAIRABLE = new Set(['compute', 'bind', 'timeline', 'compile', 'qa']);
+const IMAGE = /\.(png|jpe?g|webp|svg)$/i;
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 
-class JobFailed extends Error {
+export class JobFailed extends Error {
   constructor(stage, message, problems = []) { super(message); this.stage = stage; this.problems = problems; }
 }
 
 // ---------- AI calls (logged in full) ----------
+const DOING = { draft: 'Writing the spec', revise: 'Asking the AI to make your change' };
 async function ai(job, purpose, messages) {
   job.attempts.llmCalls++;
   const n = String(job.attempts.llmCalls).padStart(2, '0');
-  event(job, `${purpose === 'draft' ? 'Writing the spec' : 'Asking the AI to fix the problems'} (${config.providers[job.provider].label}, call ${job.attempts.llmCalls})`);
+  event(job, `${DOING[purpose] || 'Asking the AI to fix the problems'} (${config.providers[job.provider]?.label || job.provider}, call ${job.attempts.llmCalls})`);
   let r;
   try { r = await callJson(job.provider, messages); }
   catch (e) {
     writeAtomic(join(jobDir(job.id), 'llm', `${n}-${purpose}-error.json`), JSON.stringify({ purpose, error: e.message, messages }, null, 2));
     throw new JobFailed('ai', e.message);
   }
+  addUsage(job, r);
+  writeAtomic(join(jobDir(job.id), 'llm', `${n}-${purpose}.json`), JSON.stringify({ purpose, provider: r.provider, model: r.model, ms: r.ms, attempts: r.attempts, usage: r.usage, messages, response: r.content }, null, 2));
+  event(job, `AI answered in ${(r.ms / 1000).toFixed(0)}s (${(r.usage.total_tokens || (r.usage.prompt_tokens || 0) + (r.usage.completion_tokens || 0)).toLocaleString()} tokens)`);
+  return r;
+}
+function addUsage(job, r) {
   const pin = r.usage.prompt_tokens || 0, pout = r.usage.completion_tokens || 0;
   job.usage.prompt_tokens += pin; job.usage.completion_tokens += pout;
   job.usage.total_tokens += r.usage.total_tokens || pin + pout;
   job.model = r.model;
-  writeAtomic(join(jobDir(job.id), 'llm', `${n}-${purpose}.json`), JSON.stringify({ purpose, provider: r.provider, model: r.model, ms: r.ms, attempts: r.attempts, usage: r.usage, messages, response: r.content }, null, 2));
-  event(job, `AI answered in ${(r.ms / 1000).toFixed(0)}s (${(r.usage.total_tokens || pin + pout).toLocaleString()} tokens)`);
-  return r;
 }
 
 // ---------- renderer hand-off (folder queue on the shared volume) ----------
@@ -65,69 +72,123 @@ async function renderer(job, mode) {
   return readJsonFile(resultFile);
 }
 
+const specDir = (job) => join(jobDir(job.id), 'spec');
+const imagesIn = (dir) => existsSync(dir) ? readdirSync(dir).filter(f => IMAGE.test(f)).map(f => join(dir, f)) : [];
+
 function writeSpec(job, d) {
-  const dir = join(jobDir(job.id), 'spec');
+  const dir = specDir(job);
   const header = `# ${d.title}\n# Generated by vidifier (${job.source === 'manual' ? 'edited by hand' : `${job.provider} / ${job.model}`}). Rendered deterministically by the renderer.\n`;
   writeFileSync(join(dir, 'video.yaml'), header + YAML.stringify(d.spec, { lineWidth: 0 }));
   if (d.compute_py) writeFileSync(join(dir, 'compute.py'), d.compute_py);
   else rmSync(join(dir, 'compute.py'), { force: true });
 }
 
+/** The spec as it is now on disk: {title, summary, spec, compute_py}. */
+export function currentSpec(job) {
+  const dir = specDir(job);
+  const yamlPath = join(dir, 'video.yaml');
+  if (!existsSync(yamlPath)) return null;
+  return {
+    title: job.title, summary: job.summary || '',
+    spec: YAML.parse(readFileSync(yamlPath, 'utf8')),
+    compute_py: existsSync(join(dir, 'compute.py')) ? readFileSync(join(dir, 'compute.py'), 'utf8') : null,
+  };
+}
+
+function saveVersion(job, label) {
+  const dir = join(specDir(job), 'history');
+  mkdirSync(dir, { recursive: true });
+  const n = (job.versions?.length || 0) + 1, tag = String(n).padStart(2, '0');
+  copyFileSync(join(specDir(job), 'video.yaml'), join(dir, `v${tag}.yaml`));
+  const hasPy = existsSync(join(specDir(job), 'compute.py'));
+  if (hasPy) copyFileSync(join(specDir(job), 'compute.py'), join(dir, `v${tag}.py`));
+  job.versions = [...(job.versions || []), { n, at: new Date().toISOString(), label: label.slice(0, 200), yaml: `spec/history/v${tag}.yaml`, ...(hasPy ? { py: `spec/history/v${tag}.py` } : {}) }];
+}
+
+const baseFor = (job, info) => info.kind === 'revise'
+  ? reviseMessages(job.brief, job.look, info.current, info.instruction)
+  : draftMessages(job.brief, job.look);
+const labelFor = (info) => info.label || (info.kind === 'revise' ? `Change: ${info.instruction}` : 'First draft');
+
 // ---------- the procedure ----------
-export async function runJob(job, { resume = false } = {}) {
+/**
+ * start: {kind:'draft'}                                  write from the brief
+ *        {kind:'revise', instruction, current, label}    change the current video
+ *        {kind:'saved', label}                           use the saved draft (retry, hand edits, narration edits)
+ */
+export async function runJob(job, start = { kind: 'draft' }) {
   const manual = job.source === 'manual';
-  const base = draftMessages(job.brief);
-  let raw, content;
+  let raw, content, info;
 
   try {
-    if (resume && hasDraft(job.id)) {
+    if (start.kind === 'saved') {
       const saved = readJsonFile(draftPath(job.id));
-      raw = saved.raw; content = saved.content;
-      event(job, 'Resuming from the saved draft');
+      if (!saved) throw new JobFailed('validate', 'No spec to build.');
+      raw = saved.raw; content = saved.content || JSON.stringify(saved.raw); info = saved.base || { kind: 'draft' };
+      if (start.label) info = { ...info, label: start.label };
+      event(job, start.label ? `Building: ${start.label}` : 'Continuing from the saved spec');
     } else if (manual) {
       throw new JobFailed('validate', 'No spec to build.');
+    } else if (start.kind === 'revise') {
+      info = { kind: 'revise', instruction: start.instruction, current: start.current, label: start.label };
+      job.status = 'revising'; job.attempts.revisions = (job.attempts.revisions || 0) + 1; save(job);
+      const r = await ai(job, 'revise', baseFor(job, info));
+      raw = r.json; content = r.content;
     } else {
+      info = { kind: 'draft' };
       job.status = 'writing'; save(job);
-      const r = await ai(job, 'draft', base);
+      const r = await ai(job, 'draft', baseFor(job, info));
       raw = r.json; content = r.content;
     }
+    const base = baseFor(job, info.kind === 'revise' ? info : { kind: 'draft' });
 
     let draft;
     for (let round = 1; ; round++) {
       // --- check, repairing what validation finds ---
       job.status = 'checking'; save(job);
       for (let fix = 0; ; fix++) {
-        draft = normalize(raw, job.brief);
-        writeAtomic(draftPath(job.id), JSON.stringify({ raw, content, normalized: draft }, null, 2));
-        const failed = checkDraft(raw, draft);
+        draft = normalize(raw, job.brief, manual ? null : job.look);
+        writeAtomic(draftPath(job.id), JSON.stringify({ raw, content, normalized: draft, base: info }, null, 2));
+        const failed = checkDraft(raw, draft, { files: imagesIn(specDir(job)) });
         if (!failed) break;
         event(job, `Check failed (${failed.stage}): ${failed.problems.length} problem(s)`, 'warn');
-        if (manual) throw new JobFailed(failed.stage, 'Your edited spec has problems.', failed.problems);
+        if (manual) throw new JobFailed(failed.stage, 'The spec has problems.', failed.problems);
         if (fix >= config.limits.specRepairs) throw new JobFailed(failed.stage, `Still failing after ${fix} AI fixes.`, failed.problems);
         job.status = 'repairing'; job.attempts.specRepairs++; save(job);
         const r = await ai(job, `repair-${failed.stage}`, repairMessages(base, content, failed.stage, failed.problems));
         raw = r.json; content = r.content;
         job.status = 'checking'; save(job);
       }
-      job.title = draft.title || job.title; job.summary = draft.summary;
+      job.title = draft.title || job.title; job.summary = draft.summary || job.summary;
+      if (draft.changes.length) event(job, `The AI changed: ${draft.changes.join(' · ')}`);
       writeSpec(job, draft);
       event(job, 'Spec passed validation');
 
-      // --- preflight: data, speech, compile, QA ---
+      // --- preflight: data, speech, compile, QA, storyboard ---
       job.status = 'preflight'; job.attempts.preflightRounds++; save(job);
       event(job, `Preflight build ${round} (data, narration, layout checks)`);
       const pre = await renderer(job, 'preflight');
-      if (pre.ok) { event(job, 'Preflight passed'); break; }
+      if (pre.ok) {
+        job.storyboard = pre.outputs?.storyboard || null;
+        job.duration = pre.duration;
+        event(job, 'Preflight passed');
+        break;
+      }
       event(job, `Preflight failed in ${pre.stage}: ${pre.problems.length} problem(s)`, 'warn');
       if (!REPAIRABLE.has(pre.stage)) throw new JobFailed(pre.stage, `The renderer failed in "${pre.stage}", which an edit to the spec can't fix.`, pre.problems);
-      if (manual) throw new JobFailed(pre.stage, 'Your edited spec failed the preflight build.', pre.problems);
+      if (manual) throw new JobFailed(pre.stage, 'The spec failed the preflight build.', pre.problems);
       if (round >= config.limits.preflightRounds) throw new JobFailed(pre.stage, `Preflight still failing after ${round} rounds.`, pre.problems);
       job.status = 'repairing'; save(job);
       const r = await ai(job, `repair-${pre.stage}`, repairMessages(base, content, pre.stage, pre.problems));
       raw = r.json; content = r.content;
     }
+    saveVersion(job, labelFor(info));
 
-    // --- render + verify ---
+    if (job.brief.review !== false) {
+      job.status = 'review'; job.problems = []; job.failedStage = null; job.error = null;
+      event(job, 'Storyboard ready. Check it, then press Render.');
+      return;
+    }
     await renderStep(job);
   } catch (e) {
     fail(job, e);
@@ -140,8 +201,13 @@ export async function renderStep(job) {
   const res = await renderer(job, 'render');
   if (!res.ok) throw new JobFailed(res.stage, `Rendering failed in "${res.stage}".`, res.problems);
   job.outputs = { ...res.outputs, duration: res.duration, seconds: res.seconds };
+  job.storyboard = res.outputs.storyboard || job.storyboard;
   job.status = 'done'; job.problems = []; job.failedStage = null; job.error = null;
   event(job, `Done: ${Math.round(res.duration)}s video, rendered in ${res.seconds}s`);
+}
+
+export async function approveJob(job) {
+  try { await renderStep(job); } catch (e) { fail(job, e); }
 }
 
 function fail(job, e) {
@@ -157,12 +223,69 @@ function fail(job, e) {
 export async function retryJob(job) {
   job.problems = []; job.error = null;
   try {
-    if (['render', 'verify'].includes(job.failedStage) && existsSync(join(jobDir(job.id), 'spec', 'video.yaml'))) {
-      await renderStep(job);
-    } else {
-      await runJob(job, { resume: hasDraft(job.id) });
-    }
+    if (['render', 'verify'].includes(job.failedStage) && existsSync(join(specDir(job), 'video.yaml'))) await renderStep(job);
+    else await runJob(job, hasDraft(job.id) ? { kind: 'saved' } : { kind: 'draft' });
   } catch (e) { fail(job, e); }
+}
+
+// ---------- changes to an existing video ----------
+function resetForNewBuild(job) {
+  job.status = 'queued'; job.outputs = null; job.storyboard = null; job.problems = []; job.error = null; job.failedStage = null;
+}
+
+/** Change the video as described, using the AI. */
+export function startRevision(job, instruction) {
+  const current = currentSpec(job);
+  if (!current) throw new Error('this video has no spec yet');
+  job.source = 'ai';
+  job.look = lookOf(current.spec);
+  resetForNewBuild(job);
+  event(job, `Change requested: ${instruction}`);
+  return () => runJob(job, { kind: 'revise', instruction, current, label: `Change: ${instruction}` });
+}
+
+/** Replace the narration of some beats (numbered across the whole video), then rebuild; the AI only fixes anchors if needed. */
+export function startNarrationEdit(job, edits) {
+  const current = currentSpec(job);
+  if (!current) throw new Error('this video has no spec yet');
+  const beats = current.spec.scenes.flatMap(s => s.beats);
+  let changed = 0;
+  for (const e of edits) {
+    const b = beats[Number(e.n) - 1];
+    const say = String(e.say ?? '').replace(/\s+/g, ' ').trim();
+    if (!b) throw new Error(`there is no beat ${e.n}`);
+    if (!say) throw new Error(`beat ${e.n}: the narration can't be empty`);
+    if (say.length > 600) throw new Error(`beat ${e.n}: keep the narration under 600 characters`);
+    if (b.say !== say) { b.say = say; changed++; }
+  }
+  if (!changed) throw new Error('nothing changed');
+  writeAtomic(draftPath(job.id), JSON.stringify({ raw: current, content: JSON.stringify(current), base: { kind: 'draft' } }));
+  resetForNewBuild(job);
+  event(job, `Narration edited in ${changed} beat(s)`);
+  return () => runJob(job, { kind: 'saved', label: `Narration edits (${changed} beat${changed === 1 ? '' : 's'})` });
+}
+
+/** A hand-edited spec: same job, no AI. */
+export function startRebuild(job, spec, compute_py) {
+  writeAtomic(draftPath(job.id), JSON.stringify({ raw: { title: job.title, summary: job.summary || '', spec, compute_py: compute_py || null }, content: '' }));
+  job.source = 'manual';
+  job.look = lookOf(spec);
+  resetForNewBuild(job);
+  event(job, 'Rebuilding from your edited spec (no AI)');
+  return () => runJob(job, { kind: 'saved', label: 'Hand edit' });
+}
+
+/** A new job: the same video re-laid out for 9:16. */
+export function startVerticalVersion(parent) {
+  const current = currentSpec(parent);
+  if (!current) throw new Error('this video has no spec yet');
+  const job = createJob({ ...parent.brief, format: 'vertical', title: parent.title }, 'ai');
+  job.parentId = parent.id;
+  job.look = { ...lookOf(current.spec), format: 'vertical' };
+  for (const f of imagesIn(specDir(parent))) copyFileSync(f, join(specDir(job), f.split('/').pop()));
+  save(job);
+  event(job, `Vertical version of "${parent.title}" (${parent.id})`);
+  return { job, run: () => runJob(job, { kind: 'revise', instruction: VERTICAL_INSTRUCTION, current, label: 'Vertical version' }) };
 }
 
 // ---------- a small fixed-size worker pool ----------

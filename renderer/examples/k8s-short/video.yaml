@@ -1,0 +1,46 @@
+# Vertical (9:16) version of the request path, with a brand kit, another voice, a pronunciation
+# override and captions. Used by the renderer tests.
+video: k8s-short
+theme: dark-serif@1
+format: vertical
+captions: true
+voice: { name: bm_george, speed: 1.05 }
+pronounce: { kubectl: "cube control", Ingress: "in-gress" }
+brand:
+  accent: "#3cc9f2"
+  background: "#10141a"
+  logo: logo.svg
+  intro: { title: "Kubernetes in 60 seconds", subtitle: "Episode 3: one request", seconds: 2.5 }
+  outro: { title: "Follow for part 4", subtitle: "Services, up close", seconds: 2.5 }
+
+scenes:
+  - id: path
+    components:
+      - { id: title, type: title, text: "A request's path" }
+      - { id: subtitle, type: text, x: 42, y: 100, size: subtitle, color: muted, text: "Four hops into the cluster" }
+      - { id: browser, type: param-node, symbol: "\\text{you}" }
+      - { id: lb,      type: op-node, label: "Load Balancer" }
+      - { id: ingress, type: op-node, label: "Ingress" }
+      - { id: svc,     type: op-node, label: "Service" }
+      - { id: pod,     type: loss-node, label: "Pod", value: "10.244.2.9" }
+      - { id: e1, type: edge, from: browser, to: lb,      kind: forward }
+      - { id: e2, type: edge, from: lb,      to: ingress, kind: forward, label: "host + path", labelDx: 90, labelDy: -16 }
+      - { id: e3, type: edge, from: ingress, to: svc,     kind: forward }
+      - { id: e4, type: edge, from: svc,     to: pod,     kind: forward, label: "kube-proxy", labelColor: accent, labelDx: 90, labelDy: -16 }
+      - { id: note1, type: text, x: 40, y: 840, size: body, text: "A **Service** is a stable address." }
+      - { id: note2, type: text, x: 40, y: 882, size: body, text: "kube-proxy picks one real Pod." }
+    beats:
+      - say: "You type kubectl get ingress, then open the app. Your request reaches a cloud load balancer first."
+        do:
+          - { at: start, show: [title, subtitle], stagger: 0.4 }
+          - { at: open, show: [browser] }
+          - { at: balancer, show: [lb, e1] }
+      - say: "The Ingress reads the host and the path, then forwards it to a Service."
+        do:
+          - { at: Ingress, show: [ingress, e2] }
+          - { at: path, show: [e2.label] }
+          - { at: Service, show: [svc, e3, note1] }
+      - say: "Kube proxy rewrites that address to one real Pod, which answers."
+        do:
+          - { at: rewrites, show: [e4, e4.label] }
+          - { at: Pod, show: [pod, note2] }

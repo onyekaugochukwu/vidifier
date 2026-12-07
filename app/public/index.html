@@ -12,6 +12,8 @@
   <nav>
     <a href="#/" data-nav="new">New video</a>
     <a href="#/videos" data-nav="videos">Videos</a>
+    <a href="#/settings" data-nav="settings">Voice &amp; brand</a>
+    <a href="#/storage" data-nav="storage">Storage</a>
   </nav>
   <span id="renderer" class="renderer" title="Renderer status"><i></i><span>renderer</span></span>
 </header>
@@ -20,8 +22,27 @@
 
 <template id="tpl-new">
   <section class="narrow">
-    <h1>New video</h1>
+    <div class="titlebar">
+      <h1>New video</h1>
+      <div class="presets"><select id="preset"><option value="">Presets…</option></select><button type="button" id="save-preset" class="small">Save as preset</button></div>
+    </div>
     <p class="lead">Describe the video. The AI writes a spec, code checks it, and the renderer builds the video the same way every time.</p>
+
+    <details class="material" id="material-box">
+      <summary>Start from material you already have <span class="opt">notes, a transcript, a document</span></summary>
+      <div class="form">
+        <label><span>Paste text, or add a file <span class="opt" id="material-types"></span></span>
+          <textarea id="material" rows="7" placeholder="Paste notes, an article, a talk transcript…"></textarea>
+        </label>
+        <div class="actions wrap">
+          <label class="filebtn">Add a file…<input type="file" id="material-file" hidden></label>
+          <span class="hint" id="material-info"></span>
+        </div>
+        <label><span>What should the video focus on? <span class="opt">optional</span></span><input id="material-hint" placeholder="e.g. just the part about TTLs and caching"></label>
+        <div class="actions"><button type="button" id="fill-form">Fill in the form from this</button><span class="hint" id="fill-hint">One AI call. You can edit everything before making the video. The material is also given to the AI when it writes the video.</span></div>
+      </div>
+    </details>
+
     <form id="new-form" class="form">
       <label>Title<input name="title" required maxlength="120" placeholder="How a request reaches a Kubernetes Pod"></label>
       <label>What should it explain?
@@ -37,9 +58,21 @@
         <textarea name="facts" rows="3" placeholder="e.g. use a 36-ride taxi dataset; the node names must match PyTorch's grad_fn names"></textarea>
       </label>
       <label><span>Style notes <span class="opt">optional</span></span><input name="style" placeholder="calm, precise; one idea per scene"></label>
-      <label class="check"><input type="checkbox" name="captions"> Burn in captions</label>
+
+      <fieldset class="formats">
+        <legend>Format</legend>
+        <label class="fmt"><input type="radio" name="format" value="landscape" checked><span class="shape wide"></span><span><b>Landscape 16:9</b><br><span class="opt">YouTube, slides, websites</span></span></label>
+        <label class="fmt"><input type="radio" name="format" value="vertical"><span class="shape tall"></span><span><b>Vertical 9:16</b><br><span class="opt">Shorts, Reels, TikTok</span></span></label>
+      </fieldset>
+
+      <div class="checks">
+        <label class="check"><input type="checkbox" name="captions"> Burn in captions</label>
+        <label class="check"><input type="checkbox" name="useBrand" id="use-brand"> <span>Use my brand kit <span class="opt" id="brand-note"></span></span></label>
+        <label class="check"><input type="checkbox" name="review" checked> <span>Let me check the storyboard before it renders</span></label>
+      </div>
       <div class="actions"><button type="submit" class="primary">Make the video</button><span class="hint" id="new-hint"></span></div>
     </form>
+
     <details class="manual">
       <summary>Or build from a spec you wrote</summary>
       <form id="manual-form" class="form">

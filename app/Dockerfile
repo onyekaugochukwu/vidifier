@@ -9,11 +9,12 @@ RUN npm ci --omit=dev --no-audit --no-fund --loglevel=error && npm cache clean -
 COPY app/src ./src
 COPY app/public ./public
 # The renderer pieces the app needs to check drafts and build prompts. It never renders anything itself.
-COPY renderer/pipeline/validate.mjs renderer/pipeline/util.mjs ./renderer/pipeline/
+COPY renderer/pipeline/validate.mjs renderer/pipeline/util.mjs renderer/pipeline/look.mjs ./renderer/pipeline/
 COPY renderer/schema ./renderer/schema
 COPY renderer/themes ./renderer/themes
 COPY renderer/examples/chain-rule/video.yaml renderer/examples/chain-rule/compute.py ./renderer/examples/chain-rule/
 COPY renderer/examples/k8s-request/video.yaml ./renderer/examples/k8s-request/
+COPY renderer/examples/k8s-short/video.yaml renderer/examples/k8s-short/logo.svg ./renderer/examples/k8s-short/
 
 ENV NODE_ENV=production PORT=8080 VIDIFIER_DATA=/data RENDERER_DIR=/srv/app/renderer
 RUN mkdir -p /data && chown node:node /data

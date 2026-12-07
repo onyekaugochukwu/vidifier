@@ -11,11 +11,13 @@ import { readdirSync, renameSync, readFileSync, writeFileSync, appendFileSync, e
 import { join, resolve, relative } from 'node:path';
 import { runBuild } from '../pipeline/build.mjs';
 import { PipelineError, setLogSink } from '../pipeline/util.mjs';
+import { speakSample } from '../pipeline/tts.mjs';
+import { VOICES } from '../pipeline/look.mjs';
 
 const DATA = resolve(process.env.VIDIFIER_DATA || '/data');
-const Q = join(DATA, 'queue'), W = join(Q, 'working'), JOBS = join(DATA, 'jobs');
+const Q = join(DATA, 'queue'), W = join(Q, 'working'), JOBS = join(DATA, 'jobs'), SAMPLES = join(DATA, 'samples');
 const CACHE = process.env.EXPLAINER_CACHE || join(DATA, 'cache');
-for (const d of [Q, W, JOBS, CACHE]) mkdirSync(d, { recursive: true });
+for (const d of [Q, W, JOBS, CACHE, SAMPLES]) mkdirSync(d, { recursive: true });
 
 const writeAtomic = (p, obj) => { writeFileSync(p + '.tmp', JSON.stringify(obj, null, 2)); renameSync(p + '.tmp', p); };
 const inside = (p) => { const r = resolve(DATA, p); if (!r.startsWith(JOBS + '/')) throw new Error(`path outside jobs/: ${p}`); return r; };
@@ -25,8 +27,29 @@ const heartbeat = () => writeAtomic(join(DATA, 'renderer-heartbeat.json'), { ts:
 // tickets claimed by a worker that died go back to the queue
 for (const f of readdirSync(W)) renameSync(join(W, f), join(Q, f));
 
+// voice samples for the settings page: {mode:'sample', id, text, voice, speed, pronounce}
+function handleSample(ticket) {
+  const id = String(ticket.id || '');
+  if (!/^[a-f0-9]{16}$/.test(id)) throw new Error('bad sample id');
+  const result = join(SAMPLES, `${id}.json`);
+  try {
+    if (!VOICES[ticket.voice]) throw new Error(`unknown voice ${ticket.voice}`);
+    const dir = join(SAMPLES, id); mkdirSync(dir, { recursive: true });
+    const text = String(ticket.text || '').slice(0, 300);
+    const speed = Math.min(1.3, Math.max(0.75, Number(ticket.speed) || 1));
+    const pron = (Array.isArray(ticket.pronounce) ? ticket.pronounce : []).slice(0, 50).map(([a, b]) => [String(a), String(b)]);
+    const wav = speakSample({ text, voice: ticket.voice, speed, pronounce: pron }, dir);
+    renameSync(wav, join(SAMPLES, `${id}.wav`));
+    rmSync(dir, { recursive: true, force: true });
+    writeAtomic(result, { ok: true });
+  } catch (e) {
+    writeAtomic(result, { ok: false, error: String(e.stderr?.toString().slice(-400) || e.message) });
+  }
+}
+
 async function handle(file) {
   const ticket = JSON.parse(readFileSync(join(W, file), 'utf8'));
+  if (ticket.mode === 'sample') { busy = { job: null, mode: 'sample', since: Date.now(), stage: 'tts' }; heartbeat(); handleSample(ticket); rmSync(join(W, file), { force: true }); busy = null; heartbeat(); return; }
   const jobDir = inside(`jobs/${ticket.job}`);
   const resultsDir = join(jobDir, 'results'); mkdirSync(resultsDir, { recursive: true });
   const logFile = join(jobDir, 'renderer.log');
@@ -43,8 +66,10 @@ async function handle(file) {
     const r = await runBuild({ specPath, buildDir, cacheRoot: CACHE, mode: ticket.mode });
     const rel = (p) => relative(DATA, p);
     result = { ok: true, mode: ticket.mode, seconds: Math.round(r.seconds), duration: r.timeline.total,
-      outputs: r.mp4 ? { mp4: rel(r.mp4), contactSheet: rel(join(buildDir, 'verify', 'contact-sheet.jpg')), verifyReport: rel(join(buildDir, 'verify', 'verify-report.json')) }
-                     : { qaReport: rel(join(buildDir, 'qa', 'qa-report.json')) } };
+      outputs: r.mp4
+        ? { mp4: rel(r.mp4), contactSheet: rel(join(buildDir, 'verify', 'contact-sheet.jpg')), verifyReport: rel(join(buildDir, 'verify', 'verify-report.json')),
+            storyboard: rel(r.storyboard), ...Object.fromEntries(Object.entries(r.exports).map(([k, v]) => [k, rel(v)])) }
+        : { qaReport: rel(join(buildDir, 'qa', 'qa-report.json')), storyboard: rel(r.storyboard) } };
   } catch (e) {
     result = e instanceof PipelineError
       ? { ok: false, mode: ticket.mode, stage: e.stage, problems: e.problems }

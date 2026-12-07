@@ -1,7 +1,7 @@
 // Checks that run in the app before a draft is handed to the renderer: shape of the AI's answer,
 // fixed normalisation, the renderer's own schema + semantic validation, and a KaTeX parse of all TeX.
-import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
-import { join } from 'node:path';
+import { mkdtempSync, writeFileSync, rmSync, existsSync, copyFileSync } from 'node:fs';
+import { join, basename } from 'node:path';
 import { tmpdir } from 'node:os';
 import YAML from 'yaml';
 import katex from 'katex';
@@ -13,17 +13,45 @@ const THEME = JSON.parse((await import('node:fs')).readFileSync(join(config.rend
 
 export const slug = (s) => String(s || 'video').toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 48) || 'video';
 
-/** Fixed clean-up of the AI's answer. Settings the user chose are not left to the model. */
-export function normalize(draft, brief) {
-  const spec = (draft && typeof draft.spec === 'object' && draft.spec) || {};
+const reEsc = (t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const usedTerms = (spec, map) => {
+  const said = (spec.scenes || []).flatMap(sc => (sc.beats || []).map(b => String(b.say || ''))).join('\n');
+  return Object.fromEntries(Object.entries(map || {}).filter(([t]) => new RegExp(`(^|[^A-Za-z0-9])${reEsc(t)}(?=$|[^A-Za-z0-9])`, 'i').test(said)));
+};
+
+/**
+ * Fixed clean-up of a draft. With a `look` (AI drafts), settings the user chose are not left to the model:
+ * video, theme, captions, format, voice, pronunciations and brand come from the job. Without one (a spec
+ * written or edited by hand), the spec's own values are kept.
+ */
+export function normalize(draft, brief, look = null) {
+  const spec = (draft && typeof draft.spec === 'object' && draft.spec && !Array.isArray(draft.spec)) ? draft.spec : {};
   const py = typeof draft?.compute_py === 'string' && draft.compute_py.trim() ? draft.compute_py : null;
-  const out = { ...spec, video: slug(brief.title || draft?.title), theme: 'dark-serif@1', captions: !!brief.captions };
+  const out = { ...spec };
+  if (look) {
+    for (const k of ['format', 'voice', 'pronounce', 'brand']) delete out[k];
+    Object.assign(out, { video: slug(brief.title || draft?.title), theme: 'dark-serif@1', captions: !!brief.captions });
+    if (look.format === 'vertical') out.format = 'vertical';
+    if (look.voice) out.voice = look.voice;
+    const terms = usedTerms(out, look.pronounce);
+    if (Object.keys(terms).length) out.pronounce = terms;
+    if (look.brand) out.brand = look.brand;
+  } else {
+    out.video = typeof out.video === 'string' && out.video ? out.video : slug(brief.title || draft?.title);
+    out.theme = out.theme || 'dark-serif@1';
+    if (typeof out.captions !== 'boolean') out.captions = !!brief.captions;
+  }
   if (py) out.data = { script: 'compute.py' }; else delete out.data;
   // key order: the top-level fields first, as in the examples
-  const ordered = { video: out.video, theme: out.theme, ...(out.data ? { data: out.data } : {}), captions: out.captions, scenes: out.scenes };
+  const ordered = {};
+  for (const k of ['video', 'theme', 'format', 'data', 'captions', 'voice', 'pronounce', 'brand', 'scenes']) if (k in out) ordered[k] = out[k];
   for (const k of Object.keys(out)) if (!(k in ordered)) ordered[k] = out[k];   // unknown keys stay, so validation reports them
-  return { title: String(draft?.title || brief.title || ''), summary: String(draft?.summary || ''), spec: ordered, compute_py: py };
+  return { title: String(draft?.title || brief.title || ''), summary: String(draft?.summary || ''), spec: ordered, compute_py: py,
+    changes: Array.isArray(draft?.changes) ? draft.changes.map(String).slice(0, 20) : [] };
 }
+
+/** The look settings a spec carries (used when a hand edit should become the job's look). */
+export const lookOf = (spec) => ({ format: spec?.format === 'vertical' ? 'vertical' : 'landscape', voice: spec?.voice, pronounce: spec?.pronounce, brand: spec?.brand });
 
 function texOf(spec) {
   const out = [];
@@ -39,7 +67,7 @@ function texOf(spec) {
 }
 
 /** Returns { stage, problems[] } for the first failing check, or null when the draft passes. */
-export function checkDraft(raw, normalized) {
+export function checkDraft(raw, normalized, { files = [] } = {}) {
   const shape = [];
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) shape.push('the answer must be a JSON object');
   else {
@@ -58,6 +86,7 @@ export function checkDraft(raw, normalized) {
   try {
     writeFileSync(join(dir, 'video.yaml'), YAML.stringify(spec));
     if (compute_py) writeFileSync(join(dir, 'compute.py'), compute_py);
+    for (const f of files) if (existsSync(f)) copyFileSync(f, join(dir, basename(f)));
     validateSpec(join(dir, 'video.yaml'));
   } catch (e) {
     return { stage: 'validate', problems: e.problems || [e.message] };

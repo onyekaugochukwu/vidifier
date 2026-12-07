@@ -49,7 +49,7 @@ export function verify(mp4, theme, timeline, qaFrames, outDir, goldenDir) {
   const probe = JSON.parse(sh('ffprobe', ['-v', 'error', '-show_entries', 'format=duration:stream=codec_type,codec_name,width,height', '-of', 'json', mp4]).toString());
   const v = probe.streams.find(s => s.codec_type === 'video'), a = probe.streams.find(s => s.codec_type === 'audio');
   if (!v) problems.push('no video stream');
-  else if (v.width !== theme.canvas.width || v.height !== theme.canvas.height) problems.push(`video is ${v.width}×${v.height}, expected ${theme.canvas.width}×${theme.canvas.height}`);
+  else if (v.width !== (theme.canvas.outWidth || theme.canvas.width) || v.height !== (theme.canvas.outHeight || theme.canvas.height)) problems.push(`video is ${v.width}×${v.height}, expected ${theme.canvas.outWidth}×${theme.canvas.outHeight}`);
   if (!a) problems.push('no audio stream');
   const dur = parseFloat(probe.format.duration);
   if (Math.abs(dur - timeline.total) > LIMITS.durationTol) problems.push(`duration ${dur}s, expected ${timeline.total}s`);
@@ -89,7 +89,7 @@ export function verify(mp4, theme, timeline, qaFrames, outDir, goldenDir) {
   }
   const cols = 5, rows = Math.ceil(frames.length / cols);
   sh('ffmpeg', ['-v', 'error', '-y', '-pattern_type', 'glob', '-i', join(outDir, 'render-frames', 'f-*.png'),
-    '-vf', `scale=384:216,tile=${cols}x${rows}:padding=6:color=0x111111`, '-frames:v', '1', join(outDir, 'contact-sheet.jpg')]);
+    '-vf', `scale=${Math.round((theme.canvas.outWidth || theme.canvas.width) / 5)}:${Math.round((theme.canvas.outHeight || theme.canvas.height) / 5)},tile=${cols}x${rows}:padding=6:color=0x111111`, '-frames:v', '1', join(outDir, 'contact-sheet.jpg')]);
 
   const report = { mp4, duration: dur, video: v, audio: a, loudness: { mean, max }, parity, golden, hashes, problems };
   writeJson(join(outDir, 'verify-report.json'), report);

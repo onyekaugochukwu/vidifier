@@ -1,8 +1,11 @@
 // A stand-in for the OpenAI / DeepSeek chat-completions endpoint, for tests only (never used in production).
-// It answers in a fixed sequence that exercises every branch of the procedure:
-//   call 1 (draft)            anchor word that is never spoken        -> validation fails -> AI fix
-//   call 2 (repair-validate)  edge label overlapping the Pod box      -> preflight QA fails -> AI fix
-//   call 3 (repair-qa)        correct spec                            -> renders
+// It answers from what the request is, so every branch of the procedure is exercised:
+//   draft                     anchor word that is never spoken        -> validation fails -> AI fix
+//   repair at "validate"      edge label overlapping the Pod box      -> preflight QA fails -> AI fix
+//   repair at "qa"            correct spec                            -> renders
+//   revise                    correct spec with the last beat reworded, plus "changes"
+//   revise "vertical"         the vertical example's scenes
+//   brief from material       form fields
 // It also checks that each request has the shape the real APIs require.
 import http from 'node:http';
 import { readFileSync } from 'node:fs';
@@ -12,6 +15,8 @@ import YAML from 'yaml';
 
 const RENDERER = resolve(process.env.RENDERER_DIR || join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'renderer'));
 const good = YAML.parse(readFileSync(join(RENDERER, 'examples', 'k8s-request', 'video.yaml'), 'utf8'));
+const short = YAML.parse(readFileSync(join(RENDERER, 'examples', 'k8s-short', 'video.yaml'), 'utf8'));
+const APP_FIELDS = ['video', 'theme', 'format', 'captions', 'voice', 'pronounce', 'brand'];
 
 const clone = (o) => JSON.parse(JSON.stringify(o));
 function variant(kind) {
@@ -19,9 +24,22 @@ function variant(kind) {
   const comps = spec.scenes[0].components, beats = spec.scenes[0].beats;
   if (kind === 'bad-anchor') beats[0].do[2].at = 'balancr';                                    // not in the narration
   if (kind === 'overlap') comps.find(c => c.id === 'e4').labelDx = -100;                       // label over the Pod
+  if (kind === 'revised') beats[3].say = 'The reply takes the same path back to you, hop by hop, so you always get an answer.';
+  if (kind === 'vertical') {
+    const v = clone(short); for (const k of APP_FIELDS) delete v[k];
+    return { title: 'A request\'s path', spec: v, compute_py: null, summary: 'The same path, laid out for phones.', changes: ['Re-laid out for a vertical screen'] };
+  }
+  if (kind === 'brief') return { title: 'How DNS finds a server', brief: 'Explain how a DNS resolver walks from the root to the authoritative server.', audience: 'beginners', minutes: 1.5, facts: 'TTL is 300 seconds', style: '' };
   return { title: 'How a request reaches your Pod', spec, compute_py: null, summary: 'Follows one request through the load balancer, Ingress, Service and kube-proxy to a Pod, and back.' };
 }
-const SEQUENCE = ['bad-anchor', 'overlap', 'good'];
+function kindOf(messages) {
+  const sys = messages[0]?.content || '', first = messages.find(m => m.role === 'user')?.content || '', last = messages.at(-1).content;
+  if (/You help plan/.test(sys)) return 'brief';
+  const stage = /at the "([a-z]+)" stage/.exec(last)?.[1];
+  if (/^Here is an existing video/.test(first)) return /Turn this into a vertical/.test(first) ? 'vertical' : 'revised';
+  if (!stage) return 'bad-anchor';
+  return stage === 'validate' ? 'overlap' : 'good';
+}
 
 export function startMock(port = 4010) {
   const calls = [];
@@ -36,10 +54,12 @@ export function startMock(port = 4010) {
     if (body.response_format?.type !== 'json_object') problems.push('response_format must be json_object');
     if (!Array.isArray(body.messages) || !body.messages.some(m => /json/i.test(m.content))) problems.push('messages must mention JSON');
     if (problems.length) return fail(400, problems.join('; '));
-    const kind = SEQUENCE[Math.min(calls.length, SEQUENCE.length - 1)];
+    const kind = kindOf(body.messages);
     const last = body.messages.at(-1).content;
     calls.push({ kind, repair: /failed checks/.test(last), stageInPrompt: /at the "([a-z]+)" stage/.exec(last)?.[1] || null });
-    const content = JSON.stringify(variant(kind));
+    const out = variant(kind);
+    if (kind === 'revised') out.changes = ['Reworded the last beat'];
+    const content = JSON.stringify(out);
     res.writeHead(200, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify({ id: `mock-${calls.length}`, object: 'chat.completion', model: `mock-${body.model}`,
       choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content } }],

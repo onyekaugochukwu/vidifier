@@ -102,6 +102,23 @@ scenes:
     beats: [...]             # what is said, and what appears when
 ```
 
+Optional look settings (see `examples/k8s-short/video.yaml`). A spec without them renders exactly as before.
+
+```yaml
+format: vertical             # landscape (1920×1080, default) or vertical: laid out on 720×1280, drawn at 1080×1920
+voice: { name: bm_george, speed: 1.05 }          # any English Kokoro voice (pipeline/look.mjs), speed 0.75–1.3
+pronounce: { kubectl: "cube control" }           # audio only; captions and on-screen text keep the written word
+brand:
+  accent: "#3cc9f2"          # replaces the gold; needs 3:1 contrast with the background
+  background: "#10141a"      # must stay dark
+  logo: logo.svg             # file next to the spec; top-right on every scene
+  intro: { title: "Kubernetes in 60 seconds", subtitle: "Episode 3", seconds: 2.5 }
+  outro: { title: "Follow for part 4", seconds: 2.5 }
+```
+
+Besides the MP4, a build writes `storyboard/` (one frame and the narration per beat, made at preflight)
+and `exports/` (captions `.srt`/`.vtt` from the measured word timings, `chapters.json`, `thumbnail.jpg`).
+
 ### Data binding
 `{{key|filter}}` anywhere in component text is replaced from the compute script's JSON.
 Paths like `graph[4]` work.

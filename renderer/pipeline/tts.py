@@ -5,7 +5,7 @@ Kokoro, its edge silence trimmed, and chunks are joined with fixed pauses. So ev
 time is exact by construction. A word inside a chunk is placed by its share of the chunk's letters.
 
 usage: tts.py <request.json> <out_dir>
-request: {"text": str, "voice": str, "speed": float, "lang": str,
+request: {"text": str, "voice": str, "speed": float, "lang": str, "pronounce": [[term, spoken]] (optional),
           "clausePause": float, "sentencePause": float, "model": path, "voices": path}
 writes:  out_dir/audio.wav, out_dir/words.json
 """
@@ -44,12 +44,21 @@ def trim(a):
     pad = int(0.02 * SR)
     return a[max(0, idx[0] - pad): min(len(a), idx[-1] + pad)]
 
+# Pronunciations: [[term, spoken], ...], longest first. Only the audio changes; word timings and
+# anchors still use the written words, spread over the chunk by letter share as before.
+_PRON = [(re.compile(r"(?<![A-Za-z0-9])" + re.escape(t) + r"(?![A-Za-z0-9])", re.I), say) for t, say in req.get("pronounce", [])]
+
+def spoken(text):
+    for rx, say in _PRON:
+        text = rx.sub(say, text)
+    return text
+
 # chunks: (text, trailing punctuation)
 chunks = [(m.group(1).strip(), m.group(2)) for m in re.finditer(r"([^.,;:!?]+)([.,;:!?]*)", req["text"]) if m.group(1).strip()]
 
 pieces, words, t = [], [], 0.0
 for i, (text, punct) in enumerate(chunks):
-    audio, sr = tts.create(text, voice=req["voice"], speed=req["speed"], lang=req["lang"], trim=False)
+    audio, sr = tts.create(spoken(text), voice=req["voice"], speed=req["speed"], lang=req["lang"], trim=False)
     assert sr == SR, sr
     audio = trim(np.asarray(audio, dtype=np.float32))
     dur = len(audio) / SR

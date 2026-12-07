@@ -1,7 +1,7 @@
 // Job store on the shared volume. One folder per job:
 //   jobs/<id>/job.json        state (written atomically)
 //   jobs/<id>/draft.json      latest AI/manual draft {title, summary, spec, compute_py}
-//   jobs/<id>/spec/           video.yaml (+ compute.py) handed to the renderer
+//   jobs/<id>/spec/           video.yaml (+ compute.py, logo) handed to the renderer; history/ keeps each version
 //   jobs/<id>/llm/            every AI request and response, numbered
 //   jobs/<id>/results/        renderer results;  renderer.log  renderer stage log
 import { mkdirSync, readdirSync, readFileSync, writeFileSync, renameSync, existsSync, rmSync } from 'node:fs';
@@ -13,7 +13,7 @@ export const JOBS = join(config.dataDir, 'jobs');
 export const QUEUE = join(config.dataDir, 'queue');
 mkdirSync(JOBS, { recursive: true }); mkdirSync(QUEUE, { recursive: true });
 
-export const ACTIVE = new Set(['queued', 'writing', 'checking', 'repairing', 'preflight', 'rendering']);
+export const ACTIVE = new Set(['queued', 'writing', 'revising', 'checking', 'repairing', 'preflight', 'rendering']);
 const cache = new Map();
 
 export const jobDir = (id) => join(JOBS, id);
@@ -30,9 +30,10 @@ export function createJob(brief, source = 'ai') {
     id, createdAt: d.toISOString(), updatedAt: d.toISOString(), status: 'queued', source,
     brief, provider: brief.provider, model: config.providers[brief.provider]?.model || null,
     title: brief.title, summary: '',
-    attempts: { llmCalls: 0, specRepairs: 0, preflightRounds: 0, renders: 0 },
+    attempts: { llmCalls: 0, specRepairs: 0, preflightRounds: 0, renders: 0, revisions: 0 },
     usage: { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 },
     ticketSeq: 0, events: [], problems: [], failedStage: null, error: null, outputs: null,
+    look: null, versions: [], storyboard: null, parentId: null,
   };
   save(job);
   return job;

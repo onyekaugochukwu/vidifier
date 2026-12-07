@@ -44,6 +44,12 @@ jobs:
           -v "$PWD/renderer/examples:/work/examples" -w /work -e EXPLAINER_CACHE=/tmp/cache
           vidifier-renderer:latest build examples/chain-rule/video.yaml
 
+      - name: Vertical video with brand kit, voice, pronunciations and captions renders and verifies
+        run: >
+          docker run --rm --init --shm-size=1g --network none --user "$(id -u):$(id -g)"
+          -v "$PWD/renderer/examples:/work/examples" -w /work -e EXPLAINER_CACHE=/tmp/cache
+          vidifier-renderer:latest build examples/k8s-short/video.yaml
+
       - name: Whole app through Docker Compose with a mock AI
         run: |
           cp .env.example .env
@@ -64,6 +70,9 @@ jobs:
           path: |
             e2e-mock
             renderer/examples/chain-rule/build/verify
+            renderer/examples/k8s-short/build/out
+            renderer/examples/k8s-short/build/exports
+            renderer/examples/k8s-short/build/storyboard
           if-no-files-found: ignore
 
   real-video:

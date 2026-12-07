@@ -9,6 +9,7 @@ import { compile } from './compile.mjs';
 import { runQA } from './qa.mjs';
 import { render } from './render.mjs';
 import { verify } from './verify.mjs';
+import { writeStoryboard, writeExports } from './extras.mjs';
 import { PipelineError, ensureDir, writeJson, log } from './util.mjs';
 
 /**
@@ -18,7 +19,7 @@ import { PipelineError, ensureDir, writeJson, log } from './util.mjs';
  * @param {string} o.cacheRoot       content-addressed cache for compute and tts
  * @param {'preflight'|'render'|'verify'} o.mode  preflight stops after QA; verify re-checks an existing MP4
  * @param {string} [o.goldenDir]     approved baseline, if any
- * @returns {Promise<{spec, timeline, mp4?, verifyReport?, seconds}>}
+ * @returns {Promise<{spec, timeline, storyboard, mp4?, verifyReport?, exports?, seconds}>}
  */
 export async function runBuild({ specPath, buildDir, cacheRoot, mode = 'render', goldenDir }) {
   const t0 = Date.now();
@@ -38,17 +39,19 @@ export async function runBuild({ specPath, buildDir, cacheRoot, mode = 'render',
   log('timeline', `${timeline.beats.length} beats, ${timeline.events.length} events, ${timeline.checkpoints.length} checkpoints, ${timeline.total}s`);
 
   const siteDir = join(buildDir, 'site');
-  const { sceneWindows } = compile(spec, theme, timeline, siteDir);
+  const { sceneWindows } = compile(spec, theme, timeline, siteDir, specDir);
   const qaFrames = await runQA(spec, theme, timeline, siteDir, join(buildDir, 'qa'), sceneWindows);
+  const storyboard = writeStoryboard(spec, theme, timeline, qaFrames, buildDir);
   if (mode === 'preflight') {
     log('done', `preflight passed (${((Date.now() - t0) / 1000).toFixed(0)}s)`);
-    return { spec, timeline, seconds: (Date.now() - t0) / 1000 };
+    return { spec, timeline, storyboard, seconds: (Date.now() - t0) / 1000 };
   }
 
   const mp4 = join(buildDir, 'out', `${spec.video}.mp4`);
   if (mode === 'verify') { if (!existsSync(mp4)) throw new PipelineError('verify', `no video at ${mp4}; run build first`); }
   else render(siteDir, mp4, timeline.total);
   const verifyReport = verify(mp4, theme, timeline, qaFrames, join(buildDir, 'verify'), goldenDir);
+  const exports = writeExports(spec, theme, timeline, speech, mp4, buildDir);
   log('done', `${mp4} (${((Date.now() - t0) / 1000).toFixed(0)}s total)`);
-  return { spec, timeline, mp4, verifyReport, seconds: (Date.now() - t0) / 1000 };
+  return { spec, timeline, mp4, verifyReport, storyboard, exports, seconds: (Date.now() - t0) / 1000 };
 }

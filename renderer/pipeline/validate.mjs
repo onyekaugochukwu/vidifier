@@ -1,6 +1,7 @@
 // Stage 1: validate a spec against the JSON Schema, then run semantic checks the schema can't express.
 import { readFileSync, existsSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, dirname } from 'node:path';
+import { applyLook, lookProblems } from './look.mjs';
 import Ajv from 'ajv';
 import YAML from 'yaml';
 import { ROOT, PipelineError, splitWords, normWord } from './util.mjs';
@@ -34,7 +35,9 @@ export function validateSpec(specPath) {
   }
 
   const problems = [];
-  const theme = loadTheme(spec.theme);
+  const baseTheme = loadTheme(spec.theme);
+  problems.push(...lookProblems(spec, dirname(specPath)));
+  const theme = applyLook(baseTheme, spec);
 
   // Font family names must never collide with CSS generic keywords (the renderer substitutes them).
   for (const [role, f] of Object.entries(theme.fonts)) {

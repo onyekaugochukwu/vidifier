@@ -14,7 +14,8 @@ import { ensureDir, writeJson, log, PipelineError } from './util.mjs';
 import { visibleAt } from './timeline.mjs';
 import { targetSelector } from './compile.mjs';
 
-const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.woff2': 'font/woff2', '.woff': 'font/woff', '.ttf': 'font/ttf', '.wav': 'audio/wav', '.json': 'application/json' };
+const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.woff2': 'font/woff2', '.woff': 'font/woff', '.ttf': 'font/ttf', '.wav': 'audio/wav', '.json': 'application/json',
+  '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp' };
 
 export function serve(dir) {
   return new Promise((res) => {
@@ -43,16 +44,17 @@ export async function openPage(siteDir, W, H) {
 }
 
 export async function screenshotAt(siteDir, t, out, W = 1920, H = 1080) {
-  const { srv, browser, page } = await openPage(siteDir, W, H);
+  const S = theme.canvas.scale || 1;
+  const { srv, browser, page } = await openPage(siteDir, theme.canvas.outWidth || W, theme.canvas.outHeight || H);
   try {
     await page.evaluate((t) => { window.__timelines.main.seek(t, true); }, t);   // block body: seek() returns the timeline, which must not be serialised
     await page.screenshot({ path: out, type: 'png' });
   } finally { await browser.close(); srv.close(); }
 }
 
-const PAGE_PROBE = () => {
+const PAGE_PROBE = (S = 1) => {
   const eff = (el) => { let o = 1; for (let n = el; n && n.nodeType === 1; n = n.parentElement) { const cs = getComputedStyle(n); if (cs.display === 'none' || cs.visibility === 'hidden') return 0; o *= parseFloat(cs.opacity); } return o; };
-  const rect = (el) => { const r = el.getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height }; };
+  const rect = (el) => { const r = el.getBoundingClientRect(); return { x: r.left / S, y: r.top / S, w: r.width / S, h: r.height / S }; };
   const out = { ids: {}, solids: [], nodes: [], fits: [], edges: [] };
   document.querySelectorAll('[id^="c-"],[id^="cap-"]').forEach(el => { out.ids[el.id] = { eff: eff(el), rect: rect(el), len: el instanceof SVGPathElement ? el.getTotalLength() : null }; });
   document.querySelectorAll('.qa-solid').forEach(el => { const e = eff(el); if (e >= 0.95) out.solids.push({ owner: el.dataset.owner, id: el.id || el.className, rect: rect(el) }); });
@@ -101,7 +103,8 @@ export async function runQA(spec, theme, timeline, siteDir, outDir, sceneWindows
   }
   const hasMath = /\$|tex/.test(JSON.stringify(spec.scenes));
 
-  const { srv, browser, page } = await openPage(siteDir, W, H);
+  const S = theme.canvas.scale || 1;
+  const { srv, browser, page } = await openPage(siteDir, theme.canvas.outWidth || W, theme.canvas.outHeight || H);
   const failures = new Map();   // message -> first time seen
   const fail = (check, msg, t) => { const k = `${check}: ${msg}`; if (!failures.has(k)) failures.set(k, t); };
   const frames = [];
@@ -120,6 +123,8 @@ export async function runQA(spec, theme, timeline, siteDir, outDir, sceneWindows
       if (!face) fail('fonts', `font face "${f.family}" ${wt} is not declared`, 0);
       else if (face.status !== 'loaded') fail('fonts', `font face "${f.family}" ${wt} did not load (status ${face.status})`, 0);
     }
+    const broken = await page.evaluate(() => [...document.images].filter(i => !i.complete || !i.naturalWidth).map(i => i.getAttribute('src')));
+    for (const src of [...new Set(broken)]) fail('images', `image "${src}" did not load (unsupported or damaged file)`, 0);
     if (hasMath && !faces.some(x => x.family.startsWith('KaTeX') && x.status === 'loaded')) fail('fonts', 'math is present but no KaTeX font loaded', 0);
 
     for (const t of timeline.checkpoints) {
@@ -128,7 +133,7 @@ export async function runQA(spec, theme, timeline, siteDir, outDir, sceneWindows
         document.querySelectorAll('.scene').forEach(s => { s.style.display = active.includes(s.id.slice(6)) ? '' : 'none'; });
         window.__timelines.main.seek(t, true);
       }, t, active);
-      const probe = await page.evaluate(PAGE_PROBE);
+      const probe = await page.evaluate(PAGE_PROBE, S);
 
       // visibility vs spec
       const expected = visibleAt({ ...timeline, events: timeline.events.filter(e => active.includes(e.scene)) }, t);

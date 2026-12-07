@@ -4,13 +4,15 @@
 // spec always gives the same positions.
 const NODE = new Set(['param-node', 'op-node', 'data-node', 'loss-node']);
 export const DEFAULT_REGION = { x: 140, y: 270, w: 1640, h: 480 };
+// vertical (1080×1920): layers run top to bottom
+export const DEFAULT_REGION_VERTICAL = { x: 40, y: 200, w: 640, h: 600 };
 
 const halfW = (c) => c.type === 'param-node' ? c.r : c.w / 2;
 
-export function autoLayout(scene, comps) {
+export function autoLayout(scene, comps, { vertical = false } = {}) {
   const nodes = comps.filter(c => NODE.has(c.type));
   if (!nodes.length || nodes.every(n => n.x !== undefined && n.y !== undefined)) return comps;
-  const region = { ...DEFAULT_REGION, ...(scene.layout?.region || {}) };
+  const region = { ...(vertical ? DEFAULT_REGION_VERTICAL : DEFAULT_REGION), ...(scene.layout?.region || {}) };
   const ids = nodes.map(n => n.id), index = new Map(ids.map((id, i) => [id, i]));
   const out = new Map(ids.map(id => [id, []])), inc = new Map(ids.map(id => [id, []]));
   for (const e of comps) {
@@ -42,15 +44,25 @@ export function autoLayout(scene, comps) {
     }
   }
 
-  const colW = region.w / L;
-  const pos = new Map();
-  cols.forEach((col, l) => col.forEach((id, i) => {
-    pos.set(id, { x: Math.round(region.x + colW * (l + 0.5)), y: Math.round(region.y + (region.h / col.length) * (i + 0.5)) });
-  }));
+  const pos = new Map(), room = new Map();   // room: the width each node may take
+  if (!vertical) {
+    const colW = region.w / L;
+    cols.forEach((col, l) => col.forEach((id, i) => {
+      pos.set(id, { x: Math.round(region.x + colW * (l + 0.5)), y: Math.round(region.y + (region.h / col.length) * (i + 0.5)) });
+      room.set(id, colW);
+    }));
+  } else {
+    const rowH = region.h / L;
+    cols.forEach((col, l) => col.forEach((id, i) => {
+      const cellW = region.w / col.length;
+      pos.set(id, { x: Math.round(region.x + cellW * (i + 0.5)), y: Math.round(region.y + rowH * (l + 0.5)) });
+      room.set(id, cellW);
+    }));
+  }
   return comps.map(c => {
     if (!NODE.has(c.type)) return c;
     const p = pos.get(c.id);
-    const maxHalf = colW / 2 - 24;
+    const maxHalf = room.get(c.id) / 2 - 24;
     const shrunk = c.type !== 'param-node' && halfW(c) > maxHalf ? { w: Math.max(140, Math.floor(maxHalf * 2)) } : {};
     return { ...c, ...shrunk, x: p.x, y: p.y };
   });

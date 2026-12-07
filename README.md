@@ -2,10 +2,12 @@
 
 Describe an explainer video in a form, and vidifier makes it: a narrated 1080p MP4 with animated diagrams, equations and highlights, in the style of the chain-rule and Kubernetes explainers.
 
-There is no agent and no "intelligence harness". The app is a fixed program. It makes exactly two kinds of AI call, both to **OpenAI or DeepSeek**:
+There is no agent and no "intelligence harness". The app is a fixed program. Every AI call goes to **OpenAI or DeepSeek**, and each is one of four fixed kinds:
 
-1. **Draft** — turn your brief into a video spec (YAML) and, if numbers are needed, a small `compute.py`.
-2. **Repair** — if a check fails, send the exact error messages back and ask for a corrected spec.
+1. **Draft:** turn your brief (and any material you add) into a video spec (YAML) and, if numbers are needed, a small `compute.py`.
+2. **Repair:** if a check fails, send the exact error messages back and ask for a corrected spec.
+3. **Revise:** change an existing video as you describe it, or re-lay it out for vertical.
+4. **Suggest:** fill in the New video form from material you paste or upload. It runs only when you press that button.
 
 All other work is ordinary deterministic code: schema validation, TeX parsing, layout, speech synthesis (Kokoro, offline), timing, visual QA, rendering (HyperFrames + headless Chrome), and a final check of the rendered frames. The same spec always gives the same video.
 
@@ -16,7 +18,9 @@ All other work is ordinary deterministic code: schema validation, TeX parsing, l
                    renderer preflight (compute, bind, timing, layout QA)
                               │ fail ──► [AI: repair] (≤3 rounds)
                               ▼ ok
-                   renderer render ──► verify frames ──► MP4
+                   storyboard ──► you approve (or edit / ask for a change)
+                              ▼
+                   renderer render ──► verify frames ──► MP4, captions, thumbnail
 ```
 
 ## What's in the repo
@@ -75,23 +79,50 @@ All jobs, videos and the render cache live in the `vidifier-data` Docker volume.
 
 ## Using it
 
-1. **New video:** give a title and say what it should explain. Optionally, also give:
-   - the audience and length;
-   - facts or wording that must be used;
-   - style notes;
-   - which AI to use;
-   - whether to burn in captions.
-2. The job page shows each step: *Write spec → Check → Preflight → Render → Done*, with how many repairs were needed. A 2-minute video usually takes about 5–15 minutes on a 4-core machine. Rendering takes most of that time.
-3. When it's done you get:
+### Making a video
+1. **New video:** give a title and say what it should explain. Optionally, also give the audience and length, facts or wording that must be used, style notes, and which AI to use.
+   - **Start from material you already have:** paste notes or a transcript, or add a file (`.txt .md .csv .json .srt .vtt .html .docx .pdf`; PDFs need a text layer). *Fill in the form from this* asks the AI once to suggest the title, brief and facts; you edit them before going on. The material is also given to the AI when it writes the video.
+   - **Format:** landscape 16:9 or vertical 9:16 (Shorts, Reels, TikTok).
+   - **Presets** save the audience, length, style, format, captions and brand settings you reuse ("Kubernetes for beginners, 2 min, captions on").
+2. The job page shows each step: *Write spec → Check → Preflight → Review → Render → Done*, with how many repairs were needed.
+3. **Review the storyboard.** After preflight, the job stops and shows one card per beat with its narration, a frame of the finished layout, and which words make which elements appear. You can:
+   - press *Render this video*;
+   - edit any beat's narration and *Save narration changes* (rebuilds the storyboard without the AI; the AI is only asked if an edit removes a word an animation waits for);
+   - describe a change in plain words in *Change it* ("slow down beat 3, say 'cluster IP' instead of 'virtual IP', drop the last diagram"). This is one more AI call, and the result goes through the same checks.
+   Untick *Let me check the storyboard* on the New video page to render straight away.
+4. When it's done, **Ready to publish** has:
    - the MP4;
-   - a contact sheet of key frames;
-   - the verification report;
-   - the spec itself.
-4. **Spec tab:** edit the YAML or `compute.py` by hand and press *Rebuild*. This makes no AI call.
-5. If a job fails, the error card lists the exact problems. *Retry* resumes from the last good step.
-6. **Already have a spec?** Open *Or build from a spec you wrote* on the New video page. It runs the same checks and render, with no AI involved.
+   - captions as `.srt` and `.vtt`;
+   - a thumbnail;
+   - a title, description and chapter list with copy buttons;
+   - *Download everything (.zip)* with all of it plus the spec.
+5. **Make a vertical version** re-lays a finished landscape video out for 9:16 as a new video (one AI call).
+6. **Versions** keeps every spec that passed the checks, with a line-by-line comparison between any two and *Rebuild from this version* (no AI).
+7. **Spec tab:** edit the YAML or `compute.py` by hand and press *Rebuild*. This makes no AI call.
+8. If a job fails, the error card lists the exact problems. *Retry* resumes from the last good step.
+9. **Already have a spec?** Open *Or build from a spec you wrote* on the New video page. It runs the same checks and render, with no AI involved.
 
-Every AI request and response is saved in the job folder (`llm/NN-draft.json`, `llm/NN-repair.json`), so you can always see exactly what was sent and received.
+A 2-minute video usually takes about 5–15 minutes on a 4-core machine; rendering takes most of that time.
+
+### Voice & brand (settings page)
+- **Narration voice:** choose from 27 English voices (US and UK) and a speed from 0.75× to 1.3×. *Play a sample* makes a short clip with the renderer.
+- **Pronunciations:** a list of written word → how to say it (`kubectl` → "cube control", `etcd` → "et see dee"). It applies to every new video. Only the audio changes, so captions and on-screen text keep the written word. Each entry has a ▶ button to hear it.
+- **Brand kit:** an accent colour, a dark background colour, a logo (PNG, JPEG, WebP or SVG; shown top-right in every scene), and optional intro and outro title cards. New videos use it when *Use my brand kit* is ticked.
+
+Each video keeps the settings it was made with, so changing them later doesn't alter finished videos.
+
+### Storage
+The Storage page shows:
+- free disk space;
+- how much each video takes;
+- how much can be cleaned up.
+
+It also has these actions:
+- **Clean up working files:** deletes preview frames and build files of finished videos. Each video, its captions, thumbnail, storyboard and key frames are kept.
+- **Clear render cache:** deletes cached narration and data, which refill when needed.
+- **Download backup:** a zip of settings, specs, AI logs and, optionally, the videos. The restore steps are inside the zip.
+
+Every AI request and response is saved in the job folder (`llm/NN-draft.json`, `llm/NN-revise.json`, `llm/NN-repair-*.json`), so you can always see exactly what was sent and received. Form suggestions from material are logged in `assist/` on the data volume.
 
 ## Configuration (`.env`)
 
@@ -120,9 +151,10 @@ Every push to `main` and every pull request does the following on a GitHub runne
 2. Runs `doctor`, which checks the pinned toolchain.
 3. Runs the renderer's negative tests (planted defects must be caught).
 4. Re-renders the approved chain-rule example and compares it against its golden frames and audio fingerprint.
-5. Runs the whole Compose stack against a **mock AI**, which deliberately returns a broken spec first, to prove the repair loop works.
+5. Renders a vertical example that uses a brand kit, another voice, pronunciations and captions, and verifies it.
+6. Runs the whole Compose stack against a **mock AI**, which deliberately returns a broken spec first, to prove the repair loop works.
 
-Artifacts (video, contact sheet, logs) are attached to the run.
+Artifacts (videos, storyboard, captions, contact sheets, logs) are attached to the run.
 
 To make a real video with your `OPENAI_API_KEY` secret, go to **Actions → CI → Run workflow**, then tick *Also make a short real video with OpenAI*. Optionally edit the brief. The MP4 is uploaded as the `openai-video` artifact. This costs a few cents of API usage.
 
@@ -137,6 +169,7 @@ cd app && npm ci && npm test   # starts a mock AI, the renderer worker and the a
 ## Limitations
 
 - Supported visuals are what the renderer's components can draw: computation graphs, node/edge diagrams, equations, code panels, tensors, highlights and notes. Briefs that need photos, screen recordings or 3D won't come out as hoped.
-- Narration uses one Kokoro voice (English, offline), so it sounds the same in every video.
+- Narration voices are Kokoro's English voices (offline). Other languages are not supported yet.
 - The AI decides the content. The checks guarantee the video is *well-formed* (it renders, is readable, nothing overlaps, and timing matches the narration), but not that every statement is true. Read the spec, or watch the video, before publishing.
-- Renders run one at a time; extra jobs queue.
+- Renders run one at a time; extra jobs queue. A voice sample waits if a render is running.
+- Changing a finished video replaces its MP4 when the new version renders; the earlier specs stay under Versions and can be rebuilt.

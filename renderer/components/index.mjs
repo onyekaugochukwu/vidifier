@@ -42,7 +42,7 @@ const nodeBox = (c) => c.type === 'param-node'
   : { left: c.x - c.w / 2, top: c.y - c.h / 2, width: c.w, height: c.h };
 
 export const RENDER = {
-  title: (c, th) => `<div id="c-${c.id}" class="cmp title qa-solid" data-owner="${c.id}" style="opacity:0;${pos({ left: c.x ?? 80, top: c.y ?? 52 })}">${rich(c.text, th)}</div>`,
+  title: (c, th) => `<div id="c-${c.id}" class="cmp title qa-solid" data-owner="${c.id}" style="opacity:0;${pos({ left: c.x ?? (th.vertical ? 40 : 80), top: c.y ?? (th.vertical ? 40 : 52) })}">${rich(c.text, th)}</div>`,
 
   text: (c, th, W) => {
     const p = { top: c.y };
@@ -110,7 +110,8 @@ export function edgeGeometry(e, nodes, offset = -5, pad = 8) {
   return { x1: f(x1), y1: f(y1), x2: f(x2), y2: f(y2), mx: f((A.x + B.x) / 2), my: f((A.y + B.y) / 2) };
 }
 export function renderEdges(edges, nodes, th, W, H) {
-  let svg = `<svg id="edges" class="edges" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}"><defs>` +
+  const S = th.canvas.scale || 1;
+  let svg = `<svg id="edges" class="edges" width="${Math.round(W * S)}" height="${Math.round(H * S)}" viewBox="0 0 ${W} ${H}"><defs>` +
     `<marker id="ah-forward" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="${th.colors.edge}"/></marker>` +
     `<marker id="ah-backward" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="${th.colors.accent}"/></marker></defs>`;
   let labels = '';
@@ -122,8 +123,11 @@ export function renderEdges(edges, nodes, th, W, H) {
   return svg + `</svg>` + labels;
 }
 
-export function css(th) {
+export function css(th) { return scalePx(cssLogical(th), th.canvas.scale || 1); }
+
+function cssLogical(th) {
   const c = th.colors, t = th.type, W = th.canvas.width, H = th.canvas.height;
+  const g = [1, 3, 5].map(i => parseInt(c.accent.slice(i, i + 2), 16)).join(',');
   const faces = Object.values(th.fonts).flatMap(f => Object.entries(f.files).map(([wt, file]) =>
     `@font-face{font-family:'${f.family}';src:url(vendor/fonts/${file}) format('woff2');font-weight:${wt};font-display:block}`)).join('\n');
   const T = `'${th.fonts.text.family}'`, M = `'${th.fonts.mono.family}'`;
@@ -159,7 +163,7 @@ ${Object.entries(c).map(([k, v]) => `.col-${k}{color:${v}}`).join('')}
 .node.lossn{border-color:${c.lossBorder};background:#2a1f1f}
 .node.lossn .ll{font-family:${T};font-weight:400;font-size:22px;color:${c.loss}}
 .node.lossn .lv{font-family:${T};font-weight:600;font-size:30px;color:#f1d2cd}
-.glow{border:2.5px solid ${c.accent};border-radius:9px;box-shadow:0 0 22px 3px rgba(242,180,60,0.45),inset 0 0 12px rgba(242,180,60,0.18)}
+.glow{border:2.5px solid ${c.accent};border-radius:9px;box-shadow:0 0 22px 3px rgba(${g},0.45),inset 0 0 12px rgba(${g},0.18)}
 .glow.round{border-radius:50%}
 .dval{font-size:27px;color:${c.data};white-space:nowrap}
 .shape{font-family:${M};font-size:15px;color:${c.faint};white-space:nowrap}
@@ -170,6 +174,26 @@ ${Object.entries(c).map(([k, v]) => `.col-${k}{color:${v}}`).join('')}
 .edgelab{font-size:24px;white-space:nowrap}
 .equation{font-size:${t.equation}px;white-space:nowrap}
 .equation .katex .boxed{border-color:${c.accent};border-width:2px}
-.caption{left:50%;transform:translateX(-50%);bottom:28px;max-width:1500px;padding:10px 22px;border-radius:8px;background:rgba(0,0,0,0.55);font-size:${t.caption}px;color:${c.text};text-align:center;line-height:1.3}
+.caption{left:50%;transform:translateX(-50%);bottom:${th.vertical ? 160 : 28}px;max-width:${Math.min(1500, W - 80)}px;padding:10px 22px;border-radius:8px;background:rgba(0,0,0,0.55);font-size:${t.caption}px;color:${c.text};text-align:center;line-height:1.3}
+${th.vertical ? `.caption{width:${W - 80}px}` : ''}
+.brand-logo{right:${th.vertical ? 34 : 40}px;top:${th.vertical ? 34 : 36}px;height:${th.vertical ? 44 : 56}px;width:auto;max-width:${th.vertical ? 180 : 240}px;object-fit:contain;object-position:right center}
+.brand-clip{position:absolute;left:0;top:0;width:${W}px;height:${H}px}
+.brand-card{position:absolute;left:0;top:0;width:${W}px;height:${H}px;background:${c.bg};display:flex;flex-direction:column;align-items:center;justify-content:center;gap:22px;text-align:center;padding:0 ${th.vertical ? 50 : 80}px}
+.brand-card .bc-logo{height:${th.vertical ? 72 : 96}px;width:${Math.round(W * 0.5)}px;object-fit:contain;margin-bottom:12px;flex:none}
+.brand-card .bc-title{font-size:${th.vertical ? 52 : 72}px;font-weight:600;letter-spacing:-0.5px;line-height:1.15}
+.brand-card .bc-sub{font-size:${th.vertical ? 28 : 34}px;color:${c.muted}}
+.brand-card::after{content:"";width:120px;height:4px;background:${c.accent};border-radius:2px;margin-top:10px}
 `;
+}
+
+// Vertical videos are laid out on a smaller canvas and drawn larger by multiplying every CSS pixel
+// size (not with a transform: scaled layers antialias text differently in preview and render).
+const fmt = (v) => String(+v.toFixed(3));
+export function scalePx(text, S) {
+  if (S === 1) return text;
+  return text.replace(/(-?\d*\.?\d+)px/g, (m, n) => `${fmt(parseFloat(n) * S)}px`);
+}
+export function scaleStyleAttrs(html, S) {
+  if (S === 1) return html;
+  return html.replace(/style="([^"]*)"/g, (m, st) => `style="${scalePx(st, S)}"`);
 }
