@@ -1,0 +1,117 @@
+# The chain rule, node by node — explainer spec.
+# Numbers come from compute.py (PyTorch). {{key|filter}} binds them; a missing key stops the build.
+# Filters: fixed2 (1.38), num (−10.02 with a real minus sign), tex (-10.02 for TeX).
+video: chain-rule
+theme: dark-serif@1
+data:
+  script: compute.py
+captions: false
+
+scenes:
+  - id: chain
+    components:
+      # ---- header ----
+      - { id: title, type: title, text: "The chain rule, node by node" }
+      - { id: subtitle, type: text, x: 82, y: 130, size: subtitle, color: muted,
+          text: "One ride, Monday noon: $\\color{data}{m_i = {{m0|fixed2}}}$, $\\color{data}{F_i = {{F0|fixed2}}}$" }
+      - { id: gradfn, type: text, x: 82, y: 196, size: small, color: faint, font: mono,
+          text: "loss.grad_fn: **{{graph[0]}}** ← **{{graph[1]}}** ← **{{graph[2]}}** ← **{{graph[3]}}** ← **{{graph[4]}}**" }
+      - id: panel
+        type: panel
+        x: 1310
+        y: 36
+        width: 570
+        rows:
+          - { label: "prediction:", content: "$\\color{param}{\\hat F_i = w\\, m_i + b}$" }
+          - { small: true, content: "$m_i$: ride i's miles, $F_i$: its real fare" }
+          - { label: "loss:", content: "$\\color{loss}{L = \\tfrac{1}{ {{n}} }\\textstyle\\sum_{i=1}^{ {{n}} } (\\hat F_i - F_i)^2}$" }
+          - { label: "goal:", content: "$\\color{accent}{\\partial L/\\partial w,\\ \\partial L/\\partial b}$ at $w=1,\\ b=0$" }
+
+      # ---- computation graph (node names are autograd's own grad_fn names) ----
+      - { id: w, type: param-node, symbol: w, value: 1, x: 440, y: 300 }
+      - { id: b, type: param-node, symbol: b, value: 0, x: 700, y: 610 }
+      - { id: m, type: data-node, label: m, value: "{{m0|fixed2}}", valueSide: left, shape: "(36,)", x: 450, y: 470 }
+      - { id: f, type: data-node, label: f, value: "{{F0|fixed2}}", valueSide: right, shape: "(36,)", x: 975, y: 655 }
+      - { id: mul,  type: op-node, label: "{{graph[4]}}", x: 680,  y: 360, w: 236, deriv: "$\\times\\, m = {{m0|fixed2}}$" }
+      - { id: add,  type: op-node, label: "{{graph[3]}}", x: 950,  y: 465, w: 236, deriv: "$\\times\\, 1$" }
+      - { id: sub,  type: op-node, label: "{{graph[2]}}", x: 1170, y: 560, w: 214, deriv: "$\\times\\, 1$" }
+      - { id: pow,  type: op-node, label: "{{graph[1]}}", x: 1440, y: 560, w: 214, deriv: "$\\times\\, 2 \\times \\text{miss} = 2 \\times ({{miss0|tex}})$" }
+      - { id: mean, type: op-node, label: "{{graph[0]}}", x: 1712, y: 560, w: 232, deriv: "$\\times\\, 1/{{n}}$" }
+      - { id: loss, type: loss-node, label: loss, value: "{{loss|fixed2}}", x: 1712, y: 385 }
+      - { id: lossnote, type: text, x: 1242, y: 373, width: 360, align: right, size: small, color: muted, text: "the mean over all {{n}} rides" }
+      - { id: wg, type: grad-slot, x: 150, y: 372, value: "{{mean_grad_w|num}}" }
+      - { id: bg, type: grad-slot, x: 590, y: 700, value: "{{mean_grad_b|num}}" }
+
+      # forward edges (grey) and backward edges (gold)
+      - { id: e_w_mul,    type: edge, from: w,    to: mul,  kind: forward }
+      - { id: e_m_mul,    type: edge, from: m,    to: mul,  kind: forward }
+      - { id: e_mul_add,  type: edge, from: mul,  to: add,  kind: forward }
+      - { id: e_b_add,    type: edge, from: b,    to: add,  kind: forward }
+      - { id: e_add_sub,  type: edge, from: add,  to: sub,  kind: forward, label: "pred {{pred0|fixed2}}", labelColor: param, labelDx: 40, labelDy: -72 }
+      - { id: e_f_sub,    type: edge, from: f,    to: sub,  kind: forward }
+      - { id: e_sub_pow,  type: edge, from: sub,  to: pow,  kind: forward, label: "miss {{miss0|num}}", labelColor: miss, labelDx: -80, labelDy: -74 }
+      - { id: e_pow_mean, type: edge, from: pow,  to: mean, kind: forward }
+      - { id: e_mean_loss, type: edge, from: mean, to: loss, kind: forward }
+      - { id: k_loss_mean, type: edge, from: loss, to: mean, kind: backward }
+      - { id: k_mean_pow, type: edge, from: mean, to: pow,  kind: backward }
+      - { id: k_pow_sub,  type: edge, from: pow,  to: sub,  kind: backward }
+      - { id: k_sub_add,  type: edge, from: sub,  to: add,  kind: backward }
+      - { id: k_add_mul,  type: edge, from: add,  to: mul,  kind: backward }
+      - { id: k_mul_w,    type: edge, from: mul,  to: w,    kind: backward }
+      - { id: k_add_b,    type: edge, from: add,  to: b,    kind: backward }
+
+      # ---- bottom working ----
+      - { id: bt1, type: text, x: 82, y: 808, size: body, text: "One ride: multiply the local derivatives along each path" }
+      - { id: bt2, type: text, x: 82, y: 850, size: small, color: muted, text: "leaving out the mean's × 1/{{n}} for now" }
+      - { id: eqw, type: equation, x: 82, y: 900, color: accent,
+          tex: "\\text{to } w\\!:\\ \\ 2 \\times ({{miss0|tex}}) \\times 1 \\times 1 \\times {{m0|fixed2}} = \\boxed{ {{one_grad_w|tex}} }" }
+      - { id: eqb, type: equation, x: 82, y: 968, color: accent,
+          tex: "\\text{to } b\\!:\\ \\ 2 \\times ({{miss0|tex}}) \\times 1 = \\underline{ {{one_grad_b|tex}} }" }
+      - { id: meannote, type: text, x: 1040, y: 985, size: small, color: muted,
+          text: "all {{n}} rides, averaged → what **loss.backward()** writes into **.grad**" }
+
+    beats:
+      - say: "Let's follow one ride through the graph PyTorch builds. Monday noon: one point three eight miles, and a real fare of eleven forty. We start at w equals one, and b equals zero."
+        do:
+          - { at: start, show: [title, subtitle, panel], stagger: 0.4 }
+          - { at: w, show: [w] }
+          - { at: b, show: [b] }
+      - say: "Going forward, every operation becomes a node. Multiply by the miles, add b, subtract the real fare, square it, and take the mean over all thirty-six rides."
+        do:
+          - { at: multiply, show: [mul, m, e_w_mul, e_m_mul] }
+          - { at: add, show: [add, e_mul_add, e_b_add] }
+          - { at: subtract, show: [sub, f, e_add_sub, e_f_sub] }
+          - { at: square, show: [pow, e_sub_pow] }
+          - { at: mean, show: [mean, e_pow_mean] }
+          - { at: rides, show: [loss, e_mean_loss, wg, bg] }
+      - say: "For this ride, the prediction is one point three eight, so the miss is minus ten point oh two. Across all thirty-six rides, the loss comes to one hundred twenty-two point nine eight."
+        do:
+          - { at: prediction, show: [e_add_sub.label] }
+          - { at: miss, show: [e_sub_pow.label] }
+          - { at: loss, show: [lossnote] }
+      - say: "These node names aren't made up. They're the grad f n objects autograd attaches to each tensor. Mul Backward, Add Backward, Sub Backward, Pow Backward, and Mean Backward."
+        do:
+          - { at: grad, show: [gradfn] }
+      - say: "Calling loss dot backward walks the graph in reverse. Each node only knows its own local derivative. The square gives two times the miss. Subtract gives one. Add gives one. And multiplying by w gives m, one point three eight."
+        do:
+          - { at: backward, show: [loss.glow, k_loss_mean] }
+          - { at: reverse, show: [mean.glow, mean.deriv] }
+          - { at: square, show: [k_mean_pow, pow.glow, pow.deriv] }
+          - { at: subtract, show: [k_pow_sub, sub.glow, sub.deriv] }
+          - { at: add, show: [k_sub_add, add.glow, add.deriv] }
+          - { at: multiplying, show: [k_add_mul, mul.glow, mul.deriv] }
+      - say: "The chain rule says: multiply the local derivatives along each path. For one ride, leaving out the one over thirty-six for now, the path to w gives two, times minus ten point oh two, times one, times one, times one point three eight. That's minus twenty-seven point six six."
+        do:
+          - { at: multiply, show: [bt1] }
+          - { at: leaving, show: [bt2] }
+          - { at: path, occurrence: 2, show: [k_mul_w, w.glow] }
+          - { at: gives, show: [eqw] }
+      - say: "The path to b never passes through the multiply, so it's just two times minus ten point oh two. Minus twenty point oh four."
+        do:
+          - { at: path, show: [k_add_b, b.glow] }
+          - { at: just, show: [eqb] }
+      - say: "Do that for all thirty-six rides, take the mean, and you get exactly what lands in w dot grad and b dot grad. Minus one hundred twenty-eight point four nine, and minus twenty-one point oh nine."
+        do:
+          - { at: do, show: [meannote] }
+          - { at: minus, occurrence: 1, show: [wg.value] }
+          - { at: minus, occurrence: 2, show: [bg.value] }

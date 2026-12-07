@@ -1,0 +1,2 @@
+# only needed by this example's compute.py (CPU build is enough)
+torch==2.15.0

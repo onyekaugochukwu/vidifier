@@ -1,0 +1,32 @@
+{
+  "name": "dark-serif",
+  "version": "1",
+  "canvas": { "width": 1920, "height": 1080, "fps": 30, "safeMargin": 32 },
+  "fonts": {
+    "text": { "family": "ExplainerSerif", "files": { "400": "source-serif-4-latin-400-normal.woff2", "600": "source-serif-4-latin-600-normal.woff2" } },
+    "mono": { "family": "ExplainerMono", "files": { "400": "jetbrains-mono-latin-400-normal.woff2", "600": "jetbrains-mono-latin-600-normal.woff2" } }
+  },
+  "colors": {
+    "bg": "#1b1b1e",
+    "text": "#e8e6e3",
+    "muted": "#9c9a96",
+    "faint": "#8a8986",
+    "panelBorder": "#3a3b40",
+    "nodeBg": "#232429",
+    "nodeBorder": "#4a4c53",
+    "accent": "#f2b43c",
+    "accentDim": "#6b5a2c",
+    "data": "#7fd48a",
+    "dataBorder": "#4f9a5c",
+    "param": "#8fb4ff",
+    "loss": "#ef7c6e",
+    "lossBorder": "#d9685a",
+    "miss": "#ef8a98",
+    "edge": "#5d5f66"
+  },
+  "type": {
+    "title": 58, "subtitle": 30, "body": 28, "small": 20, "node": 23, "equation": 36, "deriv": 27, "caption": 30
+  },
+  "motion": { "fade": 0.45, "glowFade": 0.45 },
+  "speech": { "voice": "af_heart", "speed": 1.0, "lang": "en-us", "clausePause": 0.18, "sentencePause": 0.35, "beatGap": 0.6, "lead": 0.8, "tail": 1.2 }
+}

@@ -1,0 +1,10 @@
+**/node_modules
+**/.cache
+**/build
+**/.hyperframes
+**/toolchain
+.git
+.env
+*.zip
+*.mp4
+app/test

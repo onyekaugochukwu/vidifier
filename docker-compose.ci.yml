@@ -1,0 +1,20 @@
+# CI only: replaces the AI provider with a local mock so the whole stack can be tested without an API key.
+#   docker compose -f docker-compose.yml -f docker-compose.ci.yml up -d
+services:
+  mock-llm:
+    image: vidifier-app:latest
+    entrypoint: ["node", "test/mock-llm.mjs"]
+    environment:
+      MOCK_PORT: "4010"
+      RENDERER_DIR: /srv/app/renderer
+    volumes:
+      - ./app/test:/srv/app/test:ro
+
+  app:
+    environment:
+      LLM_PROVIDER: openai
+      OPENAI_API_KEY: ci-mock-key
+      OPENAI_MODEL: gpt-ci
+      OPENAI_BASE_URL: http://mock-llm:4010/v1
+      DEEPSEEK_API_KEY: ""
+    depends_on: [renderer, mock-llm]

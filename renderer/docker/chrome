@@ -1,0 +1,4 @@
+#!/bin/sh
+# Chrome inside the container. The container is the isolation boundary, so Chrome's own sandbox is
+# turned off; that lets it run as any non-root user without extra kernel privileges.
+exec /opt/browsers/chrome/linux-@CHROME_VERSION@/chrome-linux64/chrome --no-sandbox "$@"

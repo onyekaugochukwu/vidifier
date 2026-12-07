@@ -1,0 +1,105 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      real_video:
+        description: "Also make a short real video with OpenAI (uses the OPENAI_API_KEY secret)"
+        type: boolean
+        default: false
+      brief:
+        description: "Brief for the real video"
+        type: string
+        default: "Explain how a Kubernetes Service gives a changing set of Pods one stable address: label selectors, EndpointSlices, and kube-proxy rewriting the ClusterIP to a real Pod IP."
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Build images and test everything (mock AI)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build both images
+        run: docker compose build
+
+      - name: Renderer toolchain matches the tested versions
+        run: docker run --rm --entrypoint node vidifier-renderer:latest /app/bin/explainer.mjs doctor
+
+      - name: Renderer catches every planted defect
+        run: >
+          docker run --rm --init --shm-size=1g --network none --user 1000:1000
+          -e EXPLAINER_CACHE=/tmp/cache --entrypoint node
+          vidifier-renderer:latest /app/tests/run-negative.mjs
+
+      - name: Approved example matches its golden frames and audio
+        run: >
+          docker run --rm --init --shm-size=1g --network none --user "$(id -u):$(id -g)"
+          -v "$PWD/renderer/examples:/work/examples" -w /work -e EXPLAINER_CACHE=/tmp/cache
+          vidifier-renderer:latest build examples/chain-rule/video.yaml
+
+      - name: Whole app through Docker Compose with a mock AI
+        run: |
+          cp .env.example .env
+          sed -i 's/^APP_PASSWORD=.*/APP_PASSWORD=ci-password/' .env
+          docker compose -f docker-compose.yml -f docker-compose.ci.yml up -d
+          node scripts/e2e.mjs --url http://localhost:8080 --password ci-password \
+            --title "How a request reaches your Pod" --brief "Follow one request into a cluster and back." \
+            --minutes 0.5 --timeout 30 --expect-ai-calls 3 --out e2e-mock
+
+      - name: Container logs
+        if: always()
+        run: docker compose -f docker-compose.yml -f docker-compose.ci.yml logs --no-color --tail 200 || true
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mock-ai-run
+          path: |
+            e2e-mock
+            renderer/examples/chain-rule/build/verify
+          if-no-files-found: ignore
+
+  real-video:
+    name: Make a real video with OpenAI
+    if: github.event_name == 'workflow_dispatch' && inputs.real_video
+    needs: test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build both images
+        run: docker compose build
+
+      - name: Start the stack with the OpenAI key
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+        run: |
+          if [ -z "$OPENAI_API_KEY" ]; then echo "The OPENAI_API_KEY secret is not available to this workflow." >&2; exit 1; fi
+          printf 'APP_PASSWORD=ci-password\nLLM_PROVIDER=openai\nOPENAI_API_KEY=%s\n' "$OPENAI_API_KEY" > .env
+          docker compose up -d
+
+      - name: Make the video
+        env:
+          BRIEF: ${{ inputs.brief }}
+        run: >
+          node scripts/e2e.mjs --url http://localhost:8080 --password ci-password
+          --title "What a Kubernetes Service does" --brief "$BRIEF" --minutes 1 --timeout 60 --out e2e-openai
+
+      - name: Container logs
+        if: always()
+        run: docker compose logs --no-color --tail 200 || true
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: openai-video
+          path: e2e-openai
+          if-no-files-found: ignore

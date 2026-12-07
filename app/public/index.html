@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>vidifier</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header class="top">
+  <a href="#/" class="brand">vidifier</a>
+  <nav>
+    <a href="#/" data-nav="new">New video</a>
+    <a href="#/videos" data-nav="videos">Videos</a>
+  </nav>
+  <span id="renderer" class="renderer" title="Renderer status"><i></i><span>renderer</span></span>
+</header>
+
+<main id="view"></main>
+
+<template id="tpl-new">
+  <section class="narrow">
+    <h1>New video</h1>
+    <p class="lead">Describe the video. The AI writes a spec, code checks it, and the renderer builds the video the same way every time.</p>
+    <form id="new-form" class="form">
+      <label>Title<input name="title" required maxlength="120" placeholder="How a request reaches a Kubernetes Pod"></label>
+      <label>What should it explain?
+        <textarea name="brief" required rows="6" placeholder="Follow one HTTP request from the browser through DNS, the load balancer, Ingress, the Service and kube-proxy to a Pod, and back. Make clear that the load balancer and Ingress are separate layers."></textarea>
+      </label>
+      <div class="row">
+        <label>Audience<input name="audience" value="beginners" list="audiences"></label>
+        <datalist id="audiences"><option value="beginners"><option value="students who know the basics"><option value="experienced engineers"></datalist>
+        <label class="short">Length (minutes)<input name="minutes" type="number" min="0.5" max="8" step="0.5" value="2"></label>
+        <label class="short">AI<select name="provider" id="provider"></select></label>
+      </div>
+      <label><span>Facts, numbers or wording that must be used <span class="opt">optional</span></span>
+        <textarea name="facts" rows="3" placeholder="e.g. use a 36-ride taxi dataset; the node names must match PyTorch's grad_fn names"></textarea>
+      </label>
+      <label><span>Style notes <span class="opt">optional</span></span><input name="style" placeholder="calm, precise; one idea per scene"></label>
+      <label class="check"><input type="checkbox" name="captions"> Burn in captions</label>
+      <div class="actions"><button type="submit" class="primary">Make the video</button><span class="hint" id="new-hint"></span></div>
+    </form>
+    <details class="manual">
+      <summary>Or build from a spec you wrote</summary>
+      <form id="manual-form" class="form">
+        <label>Title<input name="title" required maxlength="120"></label>
+        <label>video.yaml<textarea name="yaml" rows="12" class="code" required></textarea></label>
+        <label><span>compute.py <span class="opt">optional</span></span><textarea name="compute_py" rows="6" class="code"></textarea></label>
+        <label class="check"><input type="checkbox" name="captions"> Burn in captions</label>
+        <div class="actions"><button type="submit">Build this spec</button></div>
+      </form>
+    </details>
+  </section>
+</template>
+
+<script src="/app.js" type="module"></script>
+</body>
+</html>

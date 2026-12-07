@@ -1,0 +1,60 @@
+# vidifier: brief in, explainer video out.
+#   cp .env.example .env   # set APP_PASSWORD and OPENAI_API_KEY (or DEEPSEEK_API_KEY)
+#   docker compose up -d --build
+#   open http://<server>:8080
+#
+# With a domain and automatic HTTPS (ports 80/443 must reach this machine):
+#   set DOMAIN in .env, then:  docker compose --profile tls up -d --build
+name: vidifier
+
+services:
+  app:
+    build: { context: ., dockerfile: app/Dockerfile }
+    image: vidifier-app:latest
+    env_file: .env
+    environment:
+      VIDIFIER_DATA: /data
+    ports:
+      - "${BIND_ADDRESS:-0.0.0.0}:${PORT:-8080}:8080"
+    volumes:
+      - vidifier-data:/data
+    depends_on: [renderer]
+    restart: unless-stopped
+
+  renderer:
+    build: { context: ./renderer }
+    image: vidifier-renderer:latest
+    entrypoint: ["node", "/app/bin/worker.mjs"]
+    environment:
+      VIDIFIER_DATA: /data
+      EXPLAINER_CACHE: /data/cache
+    # The renderer runs AI-written data scripts, so it gets no network at all.
+    # Its only connection to the app is the shared volume.
+    network_mode: none
+    user: "1000:1000"
+    init: true
+    shm_size: 1gb
+    volumes:
+      - vidifier-data:/data
+    restart: unless-stopped
+    # Optional limits for small servers:
+    # cpus: "2"
+    # mem_limit: 4g
+
+  caddy:
+    image: caddy:2.10
+    profiles: [tls]
+    ports: ["80:80", "443:443"]
+    environment:
+      DOMAIN: ${DOMAIN:-localhost}
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on: [app]
+    restart: unless-stopped
+
+volumes:
+  vidifier-data:
+  caddy-data:
+  caddy-config:

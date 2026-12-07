@@ -1,0 +1,29 @@
+{
+  "name": "explainer",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Deterministic spec-to-video pipeline for animated technical explainers",
+  "bin": {
+    "explainer": "bin/explainer.mjs"
+  },
+  "scripts": {
+    "build": "node bin/explainer.mjs build",
+    "test": "node tests/run-negative.mjs"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "dependencies": {
+    "@fontsource/jetbrains-mono": "5.2.8",
+    "@fontsource/source-serif-4": "5.2.8",
+    "ajv": "8.17.1",
+    "gsap": "3.13.0",
+    "hyperframes": "0.10.15",
+    "katex": "0.16.22",
+    "pixelmatch": "7.1.0",
+    "pngjs": "7.0.0",
+    "puppeteer-core": "24.15.0",
+    "yaml": "2.8.1"
+  }
+}

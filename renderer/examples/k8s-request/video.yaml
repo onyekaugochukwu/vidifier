@@ -1,0 +1,45 @@
+# A request's path into a Kubernetes cluster. No data script and no coordinates:
+# the graph nodes are placed by the automatic layout.
+video: k8s-request
+theme: dark-serif@1
+captions: false
+
+scenes:
+  - id: path
+    components:
+      - { id: title, type: title, text: "How a request reaches your Pod" }
+      - { id: subtitle, type: text, x: 82, y: 130, size: subtitle, color: muted, text: "Five hops, each with one job" }
+      - { id: browser, type: param-node, symbol: "\\text{you}" }
+      - { id: lb,      type: op-node, label: "Load Balancer" }
+      - { id: ingress, type: op-node, label: "Ingress", deriv: "matches host + path" }
+      - { id: svc,     type: op-node, label: "Service" , deriv: "stable virtual IP" }
+      - { id: pod,     type: loss-node, label: "Pod", value: "10.244.2.9" }
+      - { id: e1, type: edge, from: browser, to: lb,      kind: forward }
+      - { id: e2, type: edge, from: lb,      to: ingress, kind: forward }
+      - { id: e3, type: edge, from: ingress, to: svc,     kind: forward }
+      - { id: e4, type: edge, from: svc,     to: pod,     kind: forward, label: "kube-proxy DNAT", labelColor: accent, labelDx: -150, labelDy: -70 }
+      - { id: r1, type: edge, from: pod, to: svc,     kind: backward }
+      - { id: r2, type: edge, from: svc, to: ingress, kind: backward }
+      - { id: r3, type: edge, from: ingress, to: lb,  kind: backward }
+      - { id: r4, type: edge, from: lb, to: browser,  kind: backward }
+      - { id: note, type: text, x: 82, y: 850, size: body, text: "The reply retraces the same path; **conntrack** undoes each rewrite." }
+    beats:
+      - say: "When you open the app, your request first reaches a cloud load balancer, outside the cluster."
+        do:
+          - { at: start, show: [title, subtitle], stagger: 0.4 }
+          - { at: you, show: [browser] }
+          - { at: balancer, show: [lb, e1] }
+      - say: "The load balancer hands it to the Ingress controller, which reads the host and the path. Then it forwards to a Service."
+        do:
+          - { at: ingress, show: [ingress, e2] }
+          - { at: path, show: [ingress.deriv] }
+          - { at: forwards, show: [svc, e3, svc.deriv] }
+      - say: "The Service is only a stable address. Kube proxy rewrites it to one real Pod, which finally handles the request."
+        do:
+          - { at: rewrites, show: [e4.label] }
+          - { at: pod, show: [pod, e4] }
+      - say: "The reply takes the same path back, hop by hop, until it reaches you."
+        do:
+          - { at: reply, show: [pod.glow, r1] }
+          - { at: path, show: [svc.glow, r2, ingress.glow, r3] }
+          - { at: you, show: [lb.glow, r4, note] }

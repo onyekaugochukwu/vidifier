@@ -1,0 +1,10 @@
+# Automatic HTTPS for vidifier. Set DOMAIN in .env and point its DNS at this server.
+{$DOMAIN} {
+	encode zstd gzip
+	reverse_proxy app:8080 {
+		# long uploads/downloads and slow AI calls are fine
+		transport http {
+			read_timeout 10m
+		}
+	}
+}
