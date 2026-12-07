@@ -14,6 +14,14 @@ on:
         description: "Brief for the real video"
         type: string
         default: "Explain how a Kubernetes Service gives a changing set of Pods one stable address: label selectors, EndpointSlices, and kube-proxy rewriting the ClusterIP to a real Pod IP."
+      change:
+        description: "Then ask for this change (empty = skip)"
+        type: string
+        default: "Slow down: split the busiest beat into two, and say 'cluster IP' wherever it says virtual IP. Add a closing beat that recaps the three parts."
+      vertical:
+        description: "Then make a vertical (9:16) version"
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -80,7 +88,7 @@ jobs:
     if: github.event_name == 'workflow_dispatch' && inputs.real_video
     needs: test
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: 150
     steps:
       - uses: actions/checkout@v4
 
@@ -95,12 +103,15 @@ jobs:
           printf 'APP_PASSWORD=ci-password\nLLM_PROVIDER=openai\nOPENAI_API_KEY=%s\n' "$OPENAI_API_KEY" > .env
           docker compose up -d
 
-      - name: Make the video
+      - name: Make the video, approve the storyboard, then the change and the vertical version
         env:
           BRIEF: ${{ inputs.brief }}
+          CHANGE: ${{ inputs.change }}
+          VERTICAL: ${{ inputs.vertical }}
         run: >
           node scripts/e2e.mjs --url http://localhost:8080 --password ci-password
           --title "What a Kubernetes Service does" --brief "$BRIEF" --minutes 1 --timeout 60 --out e2e-openai
+          ${CHANGE:+--change "$CHANGE"} --vertical "$VERTICAL"
 
       - name: Container logs
         if: always()
