@@ -18,8 +18,8 @@ function sceneTitle(scene) {
 }
 
 // the frame that shows a beat once everything it adds has faded in
-function beatFrame(beat, frames, fade) {
-  const want = beat.end + fade + 0.15;
+function beatFrame(beat, frames) {
+  const want = beat.settled + 0.05;
   const ok = frames.filter(f => f.t >= beat.start && f.t <= want);
   return ok.length ? ok.at(-1) : frames.reduce((a, f) => (Math.abs(f.t - want) < Math.abs(a.t - want) ? f : a));
 }
@@ -32,7 +32,7 @@ export function writeStoryboard(spec, theme, timeline, qaFrames, buildDir) {
   const cards = timeline.beats.map((b, i) => {
     const scene = spec.scenes.find(s => s.id === b.scene);
     const beat = scene.beats[b.index];
-    const f = beatFrame(b, qaFrames, timeline.fade);
+    const f = beatFrame(b, qaFrames);
     const out = join(dir, `beat-${String(i + 1).padStart(2, '0')}.jpg`);
     ff(['-i', f.file, '-vf', `scale=${thumbW}:${thumbH}`, '-q:v', '4', out]);
     return {

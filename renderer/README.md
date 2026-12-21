@@ -26,7 +26,7 @@ What `explainer-docker` does on each run:
 - **No stray browsers.** `--init` reaps every child process, and Chrome gets a 1 GB shared-memory area.
 
 Other commands:
-- `./explainer-docker test` runs the 13 defect tests.
+- `./explainer-docker test` runs the 15 defect tests.
 - `./explainer-docker shell` opens a shell inside the container.
 
 To uninstall, run `docker rmi explainer:1` and delete the folder.

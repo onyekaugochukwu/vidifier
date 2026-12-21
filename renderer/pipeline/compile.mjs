@@ -33,12 +33,9 @@ export function compile(spec, theme, timeline, siteDir, specDir = '.') {
   if (brand.outro) extraTweens.push(`tl.to("#brand-outro",{opacity:1,duration:${timeline.fade},ease:"power1.out"},${+(timeline.beats.at(-1).end + 1.0).toFixed(3)});`);
 
   let scenesHtml = '';
-  const sceneWindows = {};
+  const { sceneWindows } = timeline;
   for (const scene of spec.scenes) {
-    const beats = timeline.beats.filter(b => b.scene === scene.id);
-    const start = scene === spec.scenes[0] ? 0 : +(beats[0].start - 0.3).toFixed(3);
-    const end = scene === spec.scenes.at(-1) ? timeline.total : +(beats.at(-1).end + 0.4).toFixed(3);
-    sceneWindows[scene.id] = { start, end };
+    const { start, end } = sceneWindows[scene.id];
 
     const comps = autoLayout(scene, scene.components.map(withDefaults), { vertical: !!theme.vertical });
     const nodes = new Map(comps.filter(c => /node$/.test(c.type)).map(c => [c.id, c]));

@@ -1,10 +1,15 @@
 // Stage 4: turn beats + measured speech into absolute times. Pure function of its inputs.
 import { normWord, PipelineError } from './util.mjs';
 
+const SCENE_HOLD = 0.25;   // how long a finished scene stays up before the cut
+const SCENE_LEAD = 0.3;    // from the cut to the first word of the next scene
+
 export function buildTimeline(spec, theme, speech) {
   const sp = theme.speech, fade = theme.motion.fade;
   let t = sp.lead;
-  const beats = [], events = [], problems = [];
+  const beats = [], events = [], problems = [], sceneWindows = {};
+  const fps = theme.canvas.fps;
+  let sceneStart = 0;
   let k = 0;
   for (const scene of spec.scenes) {
     for (const [bi, beat] of scene.beats.entries()) {
@@ -30,22 +35,34 @@ export function buildTimeline(spec, theme, speech) {
       }
       t = start + s.duration + sp.beatGap;
     }
+    // Cut to the next scene only after everything in this one has faded in and been seen. The two scenes
+    // share one cut time, on a whole frame, so there is never a blank or doubled frame between them.
+    if (scene !== spec.scenes.at(-1)) {
+      const last = beats.at(-1);
+      const shown = Math.max(last.end, ...events.filter(e => e.scene === scene.id && e.kind === 'show').map(e => e.t)) + fade;
+      last.settled = +(shown + 0.1).toFixed(3);
+      const cut = +(Math.ceil((shown + SCENE_HOLD) * fps) / fps).toFixed(4);
+      sceneWindows[scene.id] = { start: sceneStart, end: cut };
+      sceneStart = cut;
+      t = cut + SCENE_LEAD;
+    }
   }
   if (problems.length) throw new PipelineError('timeline', problems);
   const total = Math.ceil(t - sp.beatGap + sp.tail);
+  sceneWindows[spec.scenes.at(-1).id] = { start: sceneStart, end: total };
+  for (const b of beats) b.settled ??= +Math.min(b.end + fade + 0.1, total - 0.1).toFixed(3);
   events.sort((a, b) => a.t - b.t || a.target.localeCompare(b.target));
 
   // QA checkpoints: middle and end of every beat, plus the final frame
   const checkpoints = [];
   for (const b of beats) {
     checkpoints.push(+(b.start + b.duration / 2).toFixed(3));
-    checkpoints.push(+(Math.min(b.end + fade + 0.1, total - 0.1)).toFixed(3));
+    checkpoints.push(b.settled);
   }
   checkpoints.push(+(total - 0.2).toFixed(3));
   // snap to exact frame times so preview screenshots and video frames show the same instant
-  const fps = theme.canvas.fps;
   const snapped = [...new Set(checkpoints.map(c => Math.round(c * fps)))].sort((a, b) => a - b);
-  return { beats, events, total, fade, fps, checkpointFrames: snapped, checkpoints: snapped.map(k => +(k / fps).toFixed(4)) };
+  return { beats, events, sceneWindows, total, fade, fps, checkpointFrames: snapped, checkpoints: snapped.map(k => +(k / fps).toFixed(4)) };
 }
 
 // What should be visible at time t (used by QA)

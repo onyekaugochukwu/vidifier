@@ -29,9 +29,28 @@ async function runToQA({ yaml = base, mutateHtml, themeDir }) {
   const { sceneWindows } = compile(spec, theme, timeline, site);
   if (mutateHtml) writeFileSync(join(site, 'index.html'), mutateHtml(readFileSync(join(site, 'index.html'), 'utf8')));
   await runQA(spec, theme, timeline, site, join(dir, 'build', 'qa'), sceneWindows);
+  return timeline;
 }
 
 const replaceOnce = (s, a, b) => { if (!s.includes(a)) throw new Error(`test setup: "${a}" not in spec`); return s.replace(a, b); };
+
+// Two scenes; the last word of the first one brings in its final item.
+const twoScenes = (y) => `video: two-scenes
+theme: dark-serif@1
+format: vertical
+scenes:
+  - id: one
+    components:
+      - { id: t1, type: title, text: First }
+      - { id: a, type: text, x: 42, y: 300, text: "The first line" }
+      - { id: b, type: text, x: 42, y: ${y}, text: "The last line" }
+    beats:
+      - { say: "Here is the first line.", do: [{ at: start, show: [t1, a] }] }
+      - { say: "And here is the last.", do: [{ at: last, show: [b], offset: 0.4 }] }
+  - id: two
+    components: [{ id: t2, type: title, text: Second }]
+    beats: [{ say: "Now the second scene.", do: [{ at: start, show: [t2] }] }]
+`;
 
 const CASES = [
   { name: 'theme font named like a CSS generic keyword (the serif→sans swap)', stage: 'validate', expect: 'generic keyword',
@@ -66,6 +85,8 @@ const CASES = [
     setup: () => ({ yaml: replaceOnce(base, 'captions: false', 'captions: true'), mutateHtml: (h) => h.replace('</style>', '.caption{display:none}</style>') }) },
   { name: 'node label overflowing its box', stage: 'qa', expect: 'spills outside',
     setup: () => ({ yaml: replaceOnce(base, 'x: 1170, y: 560, w: 214,', 'x: 1170, y: 560, w: 150,') }) },
+  { name: 'overlap that only appears on the last word of a scene', stage: 'qa', expect: '"a" overlaps "b"',
+    setup: () => ({ yaml: twoScenes(310) }) },
 ];
 
 let passed = 0;
@@ -86,5 +107,17 @@ const parityOk = swapRatio > LIMITS.parity && goodRatio <= LIMITS.parity;
 if (parityOk) passed++;
 console.log(`${parityOk ? 'PASS' : 'FAIL'}  [verify] renderer substitutes the text font\n      parity: substituted ${(swapRatio * 100).toFixed(2)}%, good render ${(goodRatio * 100).toFixed(3)}%, limit ${(LIMITS.parity * 100).toFixed(2)}%`);
 
-console.log(`\n${passed}/${CASES.length + 1} defects caught`);
-process.exit(passed === CASES.length + 1 ? 0 : 1);
+// Scene endings: the last item is fully shown before the cut, and one scene hands over to the next exactly.
+let endingOk = false, endingNote;
+try {
+  const tl = await runToQA({ yaml: twoScenes(420) });
+  const { one, two } = tl.sceneWindows, shown = tl.events.find(e => e.target === 'b').t + tl.fade;
+  endingOk = shown < one.end && one.end === two.start && tl.checkpoints.some(t => t >= shown && t < one.end) && tl.beats.every(b => tl.checkpoints.some(t => Math.abs(t - b.settled) <= 0.5 / tl.fps + 0.001));
+  endingNote = `last item shown at ${shown.toFixed(2)}s, cut at ${one.end.toFixed(2)}s`;
+} catch (e) { endingNote = e.message.slice(0, 200); }
+if (endingOk) passed++;
+console.log(`${endingOk ? 'PASS' : 'FAIL'}  [timeline] a scene finishes before the next one starts\n      ${endingNote}`);
+
+const total = CASES.length + 2;
+console.log(`\n${passed}/${total} checks passed`);
+process.exit(passed === total ? 0 : 1);
