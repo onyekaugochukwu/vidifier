@@ -1,5 +1,6 @@
 // Stage 6: QA gates on the compiled page, in headless Chrome, at every checkpoint.
 //   fonts       every theme font face actually loaded (plus KaTeX when math is present)
+//   scenes      exactly one scene is on screen
 //   visibility  everything the spec says is on screen has effective opacity >= 0.95; everything not yet shown <= 0.05
 //   safe-area   visible solid elements stay inside the canvas minus the theme's safe margin
 //   overlap     visible solid elements from different components don't overlap (unless allowOverlap)
@@ -131,6 +132,7 @@ export async function runQA(spec, theme, timeline, siteDir, outDir, sceneWindows
 
     for (const t of timeline.checkpoints) {
       const active = Object.entries(sceneWindows).filter(([, w]) => t >= w.start && t < w.end).map(([id]) => id);
+      if (active.length !== 1) fail('scenes', `${active.length ? `scenes ${active.join(', ')} are on screen together` : 'no scene is on screen'}`, t);
       await page.evaluate((t, active) => {
         document.querySelectorAll('.scene').forEach(s => { s.style.display = active.includes(s.id.slice(6)) ? '' : 'none'; });
         window.__timelines.main.seek(t, true);
