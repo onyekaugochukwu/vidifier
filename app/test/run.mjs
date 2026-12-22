@@ -66,15 +66,74 @@ try {
   run('renderer', [join(RENDERER, 'bin', 'worker.mjs')], { VIDIFIER_DATA: DATA, EXPLAINER_CACHE: process.env.EXPLAINER_CACHE || join(DATA, 'cache') });
   run('app', [join(APP, 'src', 'server.mjs')], {
     VIDIFIER_DATA: DATA, PORT: String(PORT), APP_PASSWORD: 'test-password', LLM_PROVIDER: 'openai',
-    OPENAI_API_KEY: 'test-key', OPENAI_BASE_URL: `http://127.0.0.1:${MOCK}/v1`, OPENAI_MODEL: 'gpt-test', DEEPSEEK_API_KEY: '',
+    OPENAI_API_KEY: 'test-key', OPENAI_BASE_URL: `http://127.0.0.1:${MOCK}/v1`, OPENAI_MODEL: 'gpt-test', DEEPSEEK_API_KEY: '', DEEPSEEK_BASE_URL: `http://127.0.0.1:${MOCK}/v1`,
   });
   for (let i = 0; i < 50; i++) { try { if ((await fetch(`${BASE}/healthz`)).ok) break; } catch { /* starting */ } await sleep(200); }
 
   section('basics');
-  check((await fetch(`${BASE}/api/jobs`)).status === 401, 'API refuses requests without the password');
+  const anon = await fetch(`${BASE}/api/jobs`);
+  check(anon.status === 401 && !anon.headers.get('www-authenticate'), 'API refuses requests without signing in (and no browser password box)');
+  check((await fetch(`${BASE}/`)).ok, 'the page itself loads, to show the sign-in form');
   const cfg = await api('/api/config');
   check(cfg.json.providers.length === 1 && cfg.json.providers[0].id === 'openai', 'only providers with a key are offered');
   check((await post('/api/jobs', { title: '', brief: 'x' })).status === 400, 'a job without a title is rejected');
+
+  section('people and sign-in');
+  // a tiny browser: keeps the session cookie, sends the page's own Origin
+  const browser = () => {
+    let cookie = '';
+    const go = async (path, opts = {}) => {
+      const res = await fetch(BASE + path, { ...opts, headers: { 'Content-Type': 'application/json', Origin: BASE, ...(cookie ? { Cookie: cookie } : {}), ...(opts.headers || {}) } });
+      const sc = res.headers.get('set-cookie'); if (sc) cookie = /vdf_session=([^;]*)/.exec(sc)[1] ? `vdf_session=${/vdf_session=([^;]*)/.exec(sc)[1]}` : '';
+      return { status: res.status, setCookie: sc, json: await res.json().catch(() => null) };
+    };
+    return { go, post: (path, b) => go(path, { method: 'POST', body: JSON.stringify(b || {}) }), put: (path, b) => go(path, { method: 'PUT', body: JSON.stringify(b || {}) }), get cookie() { return cookie; } };
+  };
+  const adminB = browser();
+  const signIn = await adminB.post('/api/login', { login: 'admin', password: 'test-password' });
+  check(signIn.status === 200 && signIn.json.user.role === 'admin' && /HttpOnly/.test(signIn.setCookie) && /SameSite=Lax/.test(signIn.setCookie), 'the first admin comes from APP_PASSWORD and gets an HttpOnly session cookie');
+  check((await adminB.go('/api/me')).json?.user?.admin === true, 'the session cookie works');
+  const added = await api('/api/users', { method: 'POST', body: JSON.stringify({ name: 'Ada Maker', email: 'ada@example.com', role: 'maker' }) });
+  check(added.status === 201 && /\/#\/welcome\/[A-Za-z0-9_-]{40,}$/.test(added.json.link), 'adding a person gives a one-time sign-in link');
+  check((await api('/api/users', { method: 'POST', body: JSON.stringify({ name: 'Copy', email: 'ADA@example.com' }) })).status === 409, 'two people can\'t share an email');
+  const tok = added.json.link.split('/').pop();
+  check((await fetch(`${BASE}/api/welcome/${tok}`).then(r => r.json())).email === 'ada@example.com', 'the link says who it is for');
+  const ada = browser();
+  check((await ada.post(`/api/welcome/${tok}`, { password: 'short' })).status === 400, 'a password under 12 characters is refused');
+  const accepted = await ada.post(`/api/welcome/${tok}`, { password: 'ada-strong-password' });
+  check(accepted.status === 200 && accepted.json.user.role === 'maker' && ada.cookie, 'setting a password signs the person in');
+  check((await fetch(`${BASE}/api/welcome/${tok}`)).status === 410, 'the link works only once');
+  check((await ada.go('/api/users')).status === 403 && (await ada.go('/api/ai-keys')).status === 403 && (await ada.go('/api/storage')).status === 403, 'a maker can\'t open people, AI keys or storage');
+  check((await ada.put('/api/settings', { voice: { name: 'af_heart', speed: 1 } })).status === 200, 'a maker can change voice and brand settings');
+  check((await ada.go('/api/settings', { method: 'PUT', body: '{}', headers: { Origin: 'https://evil.example' } })).status === 403, 'a request from another site is refused even with the cookie');
+  check((await ada.put('/api/account', { theme: 'light' })).json?.user?.theme === 'light', 'each person keeps their own theme');
+  const mk = await ada.post('/api/account/keys', { name: 'Course videos' });
+  check(mk.status === 201 && /^vdf_/.test(mk.json.secret) && !JSON.stringify((await ada.go('/api/account')).json).includes(mk.json.secret), 'a script key is shown once, then only its last 4 characters');
+  const keyAuth = { Authorization: `Bearer ${mk.json.secret}` };
+  check((await fetch(`${BASE}/api/jobs`, { headers: keyAuth })).ok, 'a script key works for the API');
+  check((await fetch(`${BASE}/api/account`, { headers: keyAuth })).status === 403, 'a script key can\'t manage the account');
+  const basicKey = 'Basic ' + Buffer.from(`anything:${mk.json.secret}`).toString('base64');
+  check((await fetch(`${BASE}/api/jobs`, { headers: { Authorization: basicKey } })).ok, 'a script key also works as a Basic password');
+  for (let i = 0; i < 5; i++) await fetch(`${BASE}/api/login`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ login: 'ada@example.com', password: 'wrong-password-' + i }) });
+  const locked = await fetch(`${BASE}/api/login`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ login: 'ada@example.com', password: 'ada-strong-password' }) });
+  check(locked.status === 429 && /paused for 1[45] more minutes|paused for 15/.test((await locked.json()).error), 'after 5 wrong passwords, sign-in pauses even for the right one');
+  check((await ada.go('/api/me')).status === 200, 'people already signed in stay signed in');
+  const me0 = (await api('/api/users')).json;
+  const adminId = me0.users.find(u => u.username === 'admin').id, adaId = me0.users.find(u => u.email === 'ada@example.com').id;
+  check((await api(`/api/users/${adminId}`, { method: 'PUT', body: JSON.stringify({ role: 'maker' }) })).status === 409, 'the last admin can\'t be made a maker');
+  check((await api('/api/account')).status === 200, 'Basic auth with the admin password still works (for scripts and CI)');
+  // AI keys
+  const ak = (await api('/api/ai-keys')).json;
+  check(ak.providers.find(p => p.id === 'openai').source === 'env' && ak.providers.find(p => p.id === 'deepseek').source === null, 'the .env key shows as from the server file');
+  check((await api('/api/ai-keys/deepseek', { method: 'PUT', body: JSON.stringify({ key: 'bad-key-123456' }) })).status === 400, 'a key the provider rejects isn\'t saved');
+  const saved = await api('/api/ai-keys/deepseek', { method: 'PUT', body: JSON.stringify({ key: 'ds-good-key-98765' }) });
+  check(saved.status === 200 && saved.json.providers.find(p => p.id === 'deepseek').last4 === '8765' && saved.json.models.includes('gpt-test'), 'a working key is saved, with its models listed');
+  check(!JSON.stringify(saved.json).includes('ds-good-key') && !readFileSync(join(DATA, 'auth', 'ai-keys.json'), 'utf8').includes('ds-good-key'), 'the key is never sent back and is encrypted on disk');
+  check((await api('/api/config')).json.providers.some(p => p.id === 'deepseek'), 'the new key works at once, with no restart');
+  await api('/api/ai-keys/default', { method: 'PUT', body: JSON.stringify({ provider: 'deepseek' }) });
+  check((await api('/api/config')).json.defaultProvider === 'deepseek', 'the default AI can be chosen');
+  await api('/api/ai-keys/default', { method: 'PUT', body: JSON.stringify({ provider: 'openai' }) });
+  check((await api('/api/ai-keys/deepseek', { method: 'DELETE' })).json.providers.find(p => p.id === 'deepseek').source === null, 'a saved key can be removed');
 
   section('settings: voice, pronunciations, brand kit, presets');
   check((await api('/api/settings', { method: 'PUT', body: JSON.stringify({ brand: { background: '#f0f0f0' } }) })).status === 400, 'a light brand background is refused');
@@ -134,6 +193,11 @@ try {
   const frame = await get(sb.beats[0].frameUrl);
   check(frame.ok && frame.headers.get('content-type') === 'image/jpeg', 'storyboard frames are served');
   check(job.versions.length === 1 && job.versions[0].label === 'First draft', 'version 1 saved');
+  const asAda = await ada.go(`/api/jobs/${id}`);
+  check(asAda.status === 200 && asAda.json.job.ownerName === 'Admin' && asAda.json.job.canChange === false, 'others can watch a video and see who made it');
+  check((await ada.post(`/api/jobs/${id}/approve`)).status === 403 && (await ada.go(`/api/jobs/${id}`, { method: 'DELETE' })).status === 403, 'only its maker or an admin can change or delete it');
+  await api(`/api/users/${adaId}`, { method: 'PUT', body: JSON.stringify({ disabled: true }) });
+  check((await ada.go('/api/me')).status === 401 && (await fetch(`${BASE}/api/jobs`, { headers: keyAuth })).status === 401, 'turning someone off ends their sessions and script keys');
 
   section('narration edit (no AI unless anchors break)');
   const cBefore = calls.length;
@@ -188,6 +252,7 @@ try {
   check(cl.freed > 0 && cl.usage.removable === 0, `working files cleaned (${(cl.freed / 1e6).toFixed(1)} MB freed)`);
   check((await get(`/api/jobs/${id}/output?w=mp4`)).ok && (await api(`/api/jobs/${id}/storyboard`)).status === 200 && (await get(`/api/jobs/${id}/export`)).ok, 'video, storyboard and export pack still work after clean-up');
   const bk = zipNames(Buffer.from(await (await get('/api/storage/backup?videos=0')).arrayBuffer()));
+  check(!bk.some(n => n.startsWith('auth/')), 'backups never hold passwords, sessions or AI keys');
   check(bk.includes('settings/settings.json') && bk.includes(`jobs/${id}/job.json`) && !bk.some(n => n.endsWith('.mp4')) && bk.includes('RESTORE.txt'), `backup without videos is a valid zip (${bk.length} files)`);
   const cc = await post('/api/storage/clear-cache');
   check(cc.status === 200 && cc.json.usage.cache === 0, 'render cache cleared');

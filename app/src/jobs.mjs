@@ -22,12 +22,12 @@ const validId = (id) => /^[0-9]{8}-[0-9]{6}-[a-f0-9]{4}$/.test(id);
 export function writeAtomic(path, text) { writeFileSync(path + '.tmp', text); renameSync(path + '.tmp', path); }
 export function readJsonFile(path, fallback = null) { try { return JSON.parse(readFileSync(path, 'utf8')); } catch { return fallback; } }
 
-export function createJob(brief, source = 'ai') {
+export function createJob(brief, source = 'ai', owner = null) {
   const d = new Date();
   const id = d.toISOString().replace(/[-:]/g, '').replace('T', '-').slice(0, 15) + '-' + randomBytes(2).toString('hex');
   for (const sub of ['spec', 'llm', 'results']) mkdirSync(join(jobDir(id), sub), { recursive: true });
   const job = {
-    id, createdAt: d.toISOString(), updatedAt: d.toISOString(), status: 'queued', source,
+    id, createdAt: d.toISOString(), updatedAt: d.toISOString(), status: 'queued', source, owner,
     brief, provider: brief.provider, model: config.providers[brief.provider]?.model || null,
     title: brief.title, summary: '',
     attempts: { llmCalls: 0, specRepairs: 0, preflightRounds: 0, renders: 0, revisions: 0 },

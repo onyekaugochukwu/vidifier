@@ -1,9 +1,18 @@
-// All configuration comes from environment variables (see .env.example). Read once at startup.
+// Configuration comes from environment variables (see .env.example), read once at startup.
+// AI keys, models and the default AI can also be set on the AI keys page; those win.
 import { resolve, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const APP_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const env = process.env;
+// Keys, models and the default AI chosen on the AI keys page (aikeys.mjs fills these in). They win over .env.
+export const overrides = { keys: {}, models: {}, defaultProvider: null };
+const provider = (id, p) => ({
+  ...p,
+  get apiKey() { return overrides.keys[id] || p.envKey; },
+  get model() { return overrides.models[id] || p.envModel; },
+});
+
 const int = (v, d) => (v === undefined || v === '' ? d : parseInt(v, 10));
 
 export const config = {
@@ -20,22 +29,22 @@ export const config = {
     disabled: env.ALLOW_NO_AUTH === 'true',
   },
 
-  defaultProvider: (env.LLM_PROVIDER || 'openai').toLowerCase(),
+  get defaultProvider() { return overrides.defaultProvider || (env.LLM_PROVIDER || 'openai').toLowerCase(); },
   providers: {
-    openai: {
+    openai: provider('openai', {
       label: 'OpenAI',
       baseUrl: (env.OPENAI_BASE_URL || 'https://api.openai.com/v1').replace(/\/+$/, ''),
-      apiKey: env.OPENAI_API_KEY || '',
-      model: env.OPENAI_MODEL || 'gpt-5.6',
+      envKey: env.OPENAI_API_KEY || '',
+      envModel: env.OPENAI_MODEL || 'gpt-5.6',
       tokenParam: 'max_completion_tokens',
-    },
-    deepseek: {
+    }),
+    deepseek: provider('deepseek', {
       label: 'DeepSeek',
       baseUrl: (env.DEEPSEEK_BASE_URL || 'https://api.deepseek.com').replace(/\/+$/, ''),
-      apiKey: env.DEEPSEEK_API_KEY || '',
-      model: env.DEEPSEEK_MODEL || 'deepseek-v4-pro',
+      envKey: env.DEEPSEEK_API_KEY || '',
+      envModel: env.DEEPSEEK_MODEL || 'deepseek-v4-pro',
       tokenParam: 'max_tokens',
-    },
+    }),
   },
   llm: {
     maxTokens: int(env.LLM_MAX_TOKENS, 16000),

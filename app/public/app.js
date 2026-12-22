@@ -1,4 +1,5 @@
-// vidifier web UI. Views: #/ new, #/videos, #/job/<id>, #/settings, #/storage. Polls while a job runs.
+// vidifier web UI. Views: #/ new, #/videos, #/job/<id>, #/settings, #/ai-keys, #/people, #/storage, #/account,
+// and before signing in: the sign-in form and #/welcome/<token> (set a password). Polls while a job runs.
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const view = $('#view');
@@ -7,10 +8,12 @@ const ACTIVE = ['queued', 'writing', 'revising', 'checking', 'repairing', 'prefl
 const LABEL = { queued: 'Queued', writing: 'Writing spec', revising: 'Making your change', checking: 'Checking', repairing: 'AI fixing problems', preflight: 'Preflight',
   review: 'Ready to review', rendering: 'Rendering', done: 'Done', failed: 'Failed' };
 let timer = null;
+let ME = null;           // the signed-in person (from /api/me)
 
 async function api(path, opts = {}) {
   const res = await fetch(path, { ...opts, headers: { 'Content-Type': 'application/json', ...(opts.headers || {}) } });
   const data = await res.json().catch(() => ({}));
+  if (res.status === 401 && data.signIn && ME) { ME = null; signInView(); throw new Error('Please sign in again.'); }
   if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
   return data;
 }
@@ -42,7 +45,7 @@ async function newView() {
   showRenderer(cfg.renderer);
   const form = $('#new-form');
   $('#provider').innerHTML = cfg.providers.map(p => `<option value="${p.id}" ${p.id === cfg.defaultProvider ? 'selected' : ''}>${esc(p.label)} · ${esc(p.model)}</option>`).join('');
-  if (!cfg.providers.length) { $('#new-hint').textContent = 'No API key is configured, so only hand-written specs can be built.'; form.querySelector('button[type=submit]').disabled = true; $('#fill-form').disabled = true; }
+  if (!cfg.providers.length) { $('#new-hint').innerHTML = ME?.admin ? 'No AI key yet. <a href="#/ai-keys">Add one on the AI keys page</a>. Until then, only hand-written specs can be built.' : 'No AI key yet. Ask an admin to add one. Until then, only hand-written specs can be built.'; form.querySelector('button[type=submit]').disabled = true; $('#fill-form').disabled = true; }
   if (cfg.hasBrand) { $('#use-brand').checked = true; $('#brand-note').innerHTML = '<a href="#/settings">edit</a>'; }
   else { $('#use-brand').disabled = true; $('#brand-note').innerHTML = '(none yet: <a href="#/settings">set one up</a>)'; }
   $('#material-types').textContent = cfg.materialTypes.join(' ');
@@ -114,18 +117,22 @@ async function newView() {
 }
 
 // ---------- list ----------
+let listMine = false;
 async function listView() {
-  const { jobs, renderer } = await api('/api/jobs');
+  const { jobs: all, renderer } = await api('/api/jobs');
   showRenderer(renderer);
-  view.innerHTML = `<h1>Videos</h1><p class="lead">${jobs.length} video${jobs.length === 1 ? '' : 's'}</p>` + (jobs.length
+  const jobs = listMine ? all.filter(j => j.mine) : all;
+  view.innerHTML = `<div class="titlebar"><div><h1>Videos</h1><p class="lead">${jobs.length} video${jobs.length === 1 ? '' : 's'}</p></div>
+      ${ME?.local ? '' : `<div class="seg" role="group" aria-label="Show"><button type="button" data-mine="1" aria-pressed="${listMine}">Mine</button><button type="button" data-mine="0" aria-pressed="${!listMine}">Everyone's</button></div>`}</div>` + (jobs.length
     ? `<div class="list">${jobs.map(j => `
         <a class="item" href="#/job/${j.id}">
           <span class="thumb ${j.format}">${j.thumb ? `<img src="/api/jobs/${j.id}/output?w=thumbnail" alt="" loading="lazy">` : ''}</span>
-          <span><span class="t">${esc(j.title)}</span><br><span class="d">${when(j.createdAt)}${j.format === 'vertical' ? ' · vertical' : ''}${j.error ? ' · ' + esc(j.error.slice(0, 90)) : ''}</span></span>
+          <span><span class="t">${esc(j.title)}</span><br><span class="d">${when(j.createdAt)}${j.format === 'vertical' ? ' · vertical' : ''}${madeBy(j)}${j.error ? ' · ' + esc(j.error.slice(0, 90)) : ''}</span></span>
           <span class="d">${j.outputs?.duration ? mmss(j.outputs.duration) : ''}</span>
           ${chip(j.status)}
         </a>`).join('')}</div>`
-    : `<p class="empty">No videos yet. <a href="#/">Make one</a>.</p>`);
+    : `<p class="empty">${listMine && all.length ? 'You haven\'t made any videos yet.' : 'No videos yet.'} <a href="#/">Make one</a>.</p>`);
+  $$('[data-mine]').forEach(b => b.onclick = () => { listMine = b.dataset.mine === '1'; route(); });
   if (jobs.some(j => ACTIVE.includes(j.status))) timer = setTimeout(route, 3000);
 }
 
@@ -158,27 +165,28 @@ async function jobView(id) {
   const outp = (w, dl) => `/api/jobs/${id}/output?w=${w}${dl ? '&download' : ''}`;
   const cur = stepIndex(job);
   const vertical = job.look?.format === 'vertical';
-  const canChange = !active && job.files.spec;
+  const mayEdit = job.canChange;
+  const canChange = !active && job.files.spec && mayEdit;
 
   view.innerHTML = `
     <div class="jobhead">
       <div><h1>${esc(job.title)}</h1>
         <div class="meta">${when(job.createdAt)} · ${job.source === 'manual' ? 'hand-written spec' : `${esc(job.provider)} · ${esc(job.model || '')}`}
-          · ${vertical ? 'vertical 9:16' : 'landscape 16:9'}${job.look?.brand ? ' · brand kit' : ''}${job.parentId ? ` · <a href="#/job/${job.parentId}">landscape original</a>` : ''}</div></div>
+          · ${vertical ? 'vertical 9:16' : 'landscape 16:9'}${job.look?.brand ? ' · brand kit' : ''}${madeBy(job)}${job.parentId ? ` · <a href="#/job/${job.parentId}">landscape original</a>` : ''}</div></div>
       <div>${chip(job.status)}</div>
     </div>
     <div class="steps">${STEPS.map(([k, l], i) => {
       const st = job.status === 'failed' && i === cur ? 'bad' : (i < cur || job.status === 'done') ? 'ok' : i === cur ? 'now' : '';
       return `<div class="step ${st}"><b>${l}</b>${stepNote(job, k)}</div>`; }).join('')}</div>
     ${job.status === 'failed' ? `<div class="card err"><b>${esc(job.error)}</b>${job.problems?.length ? `<ul>${job.problems.slice(0, 30).map(p => `<li>${esc(p)}</li>`).join('')}</ul>` : ''}
-      <div class="btns"><button id="retry">Retry</button></div></div><br>` : ''}
-    ${job.status === 'review' ? `<div class="card callout"><div><b>The storyboard is ready.</b> Check the narration and the frames below. Edit any beat's narration, ask for a change, or render it as it is.</div>
-      <div class="btns"><button class="primary" id="approve">Render this video</button></div></div><br>` : ''}
+      ${mayEdit ? '<div class="btns"><button id="retry">Retry</button></div>' : ''}</div><br>` : ''}
+    ${job.status === 'review' ? (mayEdit ? `<div class="card callout"><div><b>The storyboard is ready.</b> Check the narration and the frames below. Edit any beat's narration, ask for a change, or render it as it is.</div>
+      <div class="btns"><button class="primary" id="approve">Render this video</button></div></div><br>` : `<div class="card callout"><div><b>The storyboard is ready.</b> ${esc(job.ownerName || 'An admin')} checks it before it renders.</div></div><br>`) : ''}
     <div class="grid2">
       <div>
         ${out?.mp4 ? `<div class="card"><video controls preload="metadata" class="${vertical ? 'tall' : ''}" src="${outp('mp4')}" ${out.captionsVtt ? '' : ''}></video></div><br>` : ''}
         ${job.storyboard ? `<div class="card"><h3>Storyboard <span class="opt" id="sb-note"></span></h3><div id="storyboard" class="storyboard ${vertical ? 'tall' : ''}"><p class="hint">Loading…</p></div>
-          <div class="actions sb-actions"><button id="save-narration" disabled>Save narration changes</button><span class="hint" id="sb-hint">Edits rebuild the storyboard without the AI. If an edit removes a word an animation waits for, the AI fixes that.</span></div></div><br>` : ''}
+          ${mayEdit ? `<div class="actions sb-actions"><button id="save-narration" disabled>Save narration changes</button><span class="hint" id="sb-hint">Edits rebuild the storyboard without the AI. If an edit removes a word an animation waits for, the AI fixes that.</span></div>` : ''}</div><br>` : ''}
         ${canChange ? `<div class="card"><h3>Change it</h3>
           <form id="revise" class="form"><textarea name="instruction" rows="3" placeholder="e.g. slow down beat 3, say “cluster IP” instead of “virtual IP”, and drop the last diagram"></textarea>
           <div class="actions"><button type="submit">Make this change</button><span class="hint">One AI call (plus fixes if a check fails). You'll see the new storyboard before it renders; earlier versions stay under Versions.</span></div></form></div><br>` : ''}
@@ -190,7 +198,7 @@ async function jobView(id) {
       <div>
         ${job.summary ? `<div class="card"><h3>Summary</h3>${esc(job.summary)}</div><br>` : ''}
         ${out?.mp4 ? `<div class="card" id="publish"><h3>Ready to publish</h3><p class="hint">Loading…</p></div><br>` : ''}
-        ${!vertical && canChange && job.source !== 'manual' ? `<div class="card"><h3>Vertical version</h3><p class="hint">Re-lays this video out for Shorts, Reels and TikTok (9:16) as a new video. One AI call.</p><div class="btns"><button id="make-vertical">Make a vertical version</button></div></div><br>` : ''}
+        ${!vertical && !active && job.files.spec && job.source !== 'manual' ? `<div class="card"><h3>Vertical version</h3><p class="hint">Re-lays this video out for Shorts, Reels and TikTok (9:16) as a new video. One AI call.</p><div class="btns"><button id="make-vertical">Make a vertical version</button></div></div><br>` : ''}
         ${out?.contactSheet ? `<div class="card"><h3>Key frames</h3><img class="sheet" src="${outp('contactSheet')}" alt="contact sheet"></div><br>` : ''}
         <div class="card"><h3>Details</h3><dl class="stats">
           <dt>AI calls</dt><dd>${a.llmCalls} (${a.specRepairs} validation fixes${a.revisions ? `, ${a.revisions} change${a.revisions === 1 ? '' : 's'}` : ''})</dd>
@@ -201,7 +209,7 @@ async function jobView(id) {
         </dl>
         <div class="btns">${job.files.spec ? `<a href="${file('spec/video.yaml')}" download>video.yaml</a>` : ''}${job.files.compute ? `<a href="${file('spec/compute.py')}" download>compute.py</a>` : ''}
           ${out?.verifyReport ? `<a href="${outp('verifyReport', 1)}">Verify report</a>` : ''}
-          ${!active ? `<button class="danger" id="del">Delete</button>` : ''}</div></div>
+          ${!active && mayEdit ? `<button class="danger" id="del">Delete</button>` : ''}</div></div>
       </div>
     </div>`;
 
@@ -217,7 +225,7 @@ async function jobView(id) {
       const txt = job.files.rendererLog ? await (await fetch(file('renderer.log'))).text() : 'Nothing yet.';
       tab.innerHTML = `<pre class="log">${esc(txt)}</pre>`; const pre = tab.querySelector('pre'); pre.scrollTop = pre.scrollHeight;
     } else if (name === 'versions') {
-      await versionsTab(job, tab, file, active);
+      await versionsTab(job, tab, file, active || !mayEdit);
     } else {
       if (!job.files.spec) { tab.innerHTML = '<p class="hint">No spec yet.</p>'; return; }
       const yaml = await (await fetch(file('spec/video.yaml'))).text();
@@ -225,7 +233,7 @@ async function jobView(id) {
       tab.innerHTML = `<form id="edit" class="form">
         <label>video.yaml<textarea name="yaml" rows="22" class="code">${esc(yaml)}</textarea></label>
         <label><span>compute.py <span class="opt">optional</span></span><textarea name="compute_py" rows="8" class="code">${esc(py)}</textarea></label>
-        <div class="actions"><button type="submit" ${active ? 'disabled' : ''}>Rebuild from this spec</button><span class="hint">No AI is used for a rebuild.</span></div></form>`;
+        ${mayEdit ? `<div class="actions"><button type="submit" ${active ? 'disabled' : ''}>Rebuild from this spec</button><span class="hint">No AI is used for a rebuild.</span></div>` : ''}</form>`;
       $('#edit').onsubmit = async (e) => {
         e.preventDefault(); const f = Object.fromEntries(new FormData(e.target).entries());
         try { await post(`/api/jobs/${id}/rebuild`, f); jobTab = 'events'; route(); } catch (err) { toast(err.message, 'bad'); }
@@ -236,7 +244,7 @@ async function jobView(id) {
   await show(jobTab === 'spec' && active ? 'events' : jobTab);
 
   // ---- storyboard ----
-  if (job.storyboard) loadStoryboard(job, active);
+  if (job.storyboard) loadStoryboard(job, active || !mayEdit);
 
   // ---- publish pack ----
   if (out?.mp4) {
@@ -287,7 +295,7 @@ async function loadStoryboard(job, active) {
       </div>
     </div>`).join('');
   const save = $('#save-narration');
-  if (!editable) { save.disabled = true; return; }
+  if (!editable) { if (save) save.disabled = true; return; }
   const changed = () => $$('textarea[data-n]', box).filter(t => t.value.trim() !== t.dataset.orig);
   box.oninput = () => { const n = changed().length; save.disabled = !n; save.textContent = n ? `Save narration changes (${n})` : 'Save narration changes'; };
   save.onclick = async () => {
@@ -483,14 +491,272 @@ async function storageView() {
   };
 }
 
+// ---------- people, themes, signing in ----------
+const madeBy = (j) => ME?.local || !j.ownerName ? '' : ` · made by ${j.mine ? 'you' : esc(j.ownerName)}`;
+const initials = (s) => String(s || '?').split(/[\s@._-]+/).filter(Boolean).slice(0, 2).map(w => w[0].toUpperCase()).join('') || '?';
+const lightMedia = matchMedia('(prefers-color-scheme: light)');
+function applyTheme(pref) {
+  pref = ['light', 'dark'].includes(pref) ? pref : 'system';
+  try { localStorage.setItem('vdf-theme', pref); } catch { /* private mode */ }
+  document.documentElement.dataset.theme = pref === 'system' ? (lightMedia.matches ? 'light' : 'dark') : pref;
+  $$('input[name=theme]').forEach(r => { r.checked = r.value === pref; });
+}
+lightMedia.addEventListener('change', () => applyTheme(ME?.theme || localStorage.getItem('vdf-theme')));
+async function chooseTheme(pref) {
+  applyTheme(pref);
+  if (ME && !ME.local) { ME.theme = pref; try { await api('/api/account', { method: 'PUT', body: JSON.stringify({ theme: pref }) }); } catch { /* kept on this device anyway */ } }
+}
+function showChrome() {
+  $('#top').hidden = false;
+  $$('[data-admin]').forEach(a => { a.hidden = !ME.admin; });
+  $('#acct-initials').textContent = initials(ME.name || ME.email);
+  $('#acct-name').textContent = ME.name || ME.email || ME.username;
+  $('#acct-link').hidden = !!ME.local; $('#sign-out').hidden = !!ME.local;
+  applyTheme(ME.theme);
+}
+$$('input[name=theme]').forEach(r => r.onchange = () => chooseTheme(r.value));
+$('#sign-out').onclick = async () => { await fetch('/api/logout', { method: 'POST' }); ME = null; location.hash = '#/'; signInView(); };
+document.addEventListener('click', (e) => { const d = $('#acct'); if (d.open && !d.contains(e.target)) d.open = false; });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && $('#acct').open) { $('#acct').open = false; $('#acct summary').focus(); } });
+
+async function boot() {
+  try {
+    const res = await fetch('/api/me');
+    if (res.status === 401) return signInView();
+    ME = (await res.json()).user;
+  } catch { view.innerHTML = '<div class="card err"><b>Can\'t reach vidifier. Is it running?</b></div>'; return; }
+  showChrome();
+  route();
+}
+
+function authShell(inner) {
+  $('#top').hidden = true; clearTimeout(timer);
+  view.innerHTML = `<div class="auth"><div class="auth-head"><div class="brand big">vidifier</div>${inner}</div>`;
+}
+function signInView(note = '') {
+  authShell(`<h1>Sign in to make videos</h1></div>
+    <form class="card form" id="signin" novalidate>
+      <label>Email or username<input name="login" autocomplete="username" required autofocus></label>
+      <label>Password<input name="password" type="password" autocomplete="current-password" required></label>
+      <div class="notice err" id="signin-err" role="alert" ${note ? '' : 'hidden'}>${esc(note)}</div>
+      <button type="submit" class="primary big">Sign in</button>
+    </form>
+    <p class="hint center">Forgot your password? Ask an admin for a new sign-in link.</p>`);
+  $('#signin').onsubmit = async (e) => {
+    e.preventDefault();
+    const f = Object.fromEntries(new FormData(e.target).entries()), btn = e.target.querySelector('button'), err = $('#signin-err');
+    btn.disabled = true; err.hidden = true;
+    try {
+      const r = await fetch('/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(f) });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(d.error || `HTTP ${r.status}`);
+      ME = d.user; showChrome(); route();
+    } catch (x) { err.textContent = x.message; err.hidden = false; btn.disabled = false; e.target.elements.password.select(); }
+  };
+}
+async function welcomeView(tok) {
+  const r = await fetch(`/api/welcome/${encodeURIComponent(tok)}`), d = await r.json().catch(() => ({}));
+  if (!r.ok) { authShell(`<h1>This link doesn't work</h1></div><div class="card"><p>${esc(d.error || 'It may have expired.')}</p><p><a href="#/">Go to sign in</a></p></div>`); return; }
+  authShell(`<h1>${d.reset ? 'Choose a new password' : `Welcome, ${esc(d.name)}`}</h1><p class="hint">You'll sign in as <b>${esc(d.email)}</b>.</p></div>
+    <form class="card form" id="welcome">
+      <label><span>New password <span class="opt">at least 12 characters</span></span><input name="password" type="password" autocomplete="new-password" minlength="12" required autofocus></label>
+      <label>Type it again<input name="again" type="password" autocomplete="new-password" required></label>
+      <div class="notice err" id="welcome-err" role="alert" hidden></div>
+      <button type="submit" class="primary big">Save and sign in</button>
+    </form>`);
+  $('#welcome').onsubmit = async (e) => {
+    e.preventDefault();
+    const f = e.target.elements, err = $('#welcome-err'); err.hidden = true;
+    if (f.password.value !== f.again.value) { err.textContent = 'The two passwords are different.'; err.hidden = false; return; }
+    const r2 = await fetch(`/api/welcome/${encodeURIComponent(tok)}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password: f.password.value }) });
+    const d2 = await r2.json().catch(() => ({}));
+    if (!r2.ok) { err.textContent = d2.error; err.hidden = false; return; }
+    ME = d2.user; history.replaceState(null, '', '#/'); showChrome(); route();
+  };
+}
+
+const ROLE_NOTE = { admin: 'Admin', maker: 'Maker' };
+const chipFor = (u) => u.disabled ? '<span class="chip">Turned off</span>' : u.role === 'admin' ? '<span class="chip active">Admin</span>' : '<span class="chip review">Maker</span>';
+const linkBox = (link, who) => `<div class="linkbox"><p class="hint">Send this link to ${esc(who)}. They choose their own password. It works once, for 3 days.</p>
+  <div class="linkrow"><code>${esc(link)}</code><button type="button" class="small" data-copy-link="${esc(link)}">Copy</button></div></div>`;
+const wireCopy = (root) => $$('[data-copy-link]', root).forEach(b => b.onclick = () => copy(b.dataset.copyLink, b));
+async function peopleView() {
+  const { users, me } = await api('/api/users');
+  view.innerHTML = `
+    <div class="split">
+      <section class="grow">
+        <h1>People</h1><p class="lead">Everyone here has their own sign-in. Admins also manage people, AI keys and storage.</p>
+        <div class="card flush"><div class="scrollx"><table class="tbl people">
+          <thead><tr><th>Name</th><th>Role</th><th>Last signed in</th><th><span class="sr">Actions</span></th></tr></thead>
+          <tbody>${users.map(u => `<tr class="${u.disabled ? 'off' : ''}">
+            <td><b>${esc(u.name)}</b>${u.id === me ? ' <span class="hint">(you)</span>' : ''}<br><span class="hint">${esc(u.email || u.username)}</span></td>
+            <td>${chipFor(u)}</td>
+            <td class="hint">${u.lastSignIn ? when(u.lastSignIn) : u.hasPassword ? 'Not yet' : 'Hasn\'t set a password yet'}</td>
+            <td class="right">${`<button type="button" class="small" data-edit="${u.id}">Edit</button>`}</td></tr>
+            <tr class="editrow" id="edit-${u.id}" hidden><td colspan="4"></td></tr>`).join('')}</tbody></table></div></div>
+        <dl class="roles"><dt>Maker</dt><dd>makes and edits their own videos, and changes voice and brand settings.</dd>
+          <dt>Admin</dt><dd>everything a maker can do, for every video, plus people, AI keys and storage.</dd>
+          <dt>Turned off</dt><dd>can't sign in. Their videos stay.</dd></dl>
+      </section>
+      <aside class="card side">
+        <h2>Add a person</h2>
+        <form class="form" id="add-person">
+          <label>Name<input name="name" required maxlength="80"></label>
+          <label>Email<input name="email" type="email" required></label>
+          <fieldset class="radios"><legend>Role</legend><label><input type="radio" name="role" value="maker" checked> Maker</label><label><input type="radio" name="role" value="admin"> Admin</label></fieldset>
+          <button type="submit" class="primary">Add and make a sign-in link</button>
+        </form>
+        <div id="new-link"></div>
+      </aside>
+    </div>`;
+  $('#add-person').onsubmit = async (e) => {
+    e.preventDefault();
+    const f = Object.fromEntries(new FormData(e.target).entries());
+    try {
+      const r = await post('/api/users', f);
+      e.target.reset();
+      await peopleView();
+      $('#new-link').innerHTML = linkBox(r.link, r.user.name); wireCopy($('#new-link'));
+      toast(`${r.user.name} added`);
+    } catch (err) { toast(err.message, 'bad'); }
+  };
+  $$('[data-edit]').forEach(b => b.onclick = () => {
+    const u = users.find(x => x.id === b.dataset.edit), row = $(`#edit-${u.id}`), cell = row.firstElementChild;
+    if (!row.hidden) { row.hidden = true; return; }
+    $$('.editrow').forEach(r => { r.hidden = true; });
+    row.hidden = false;
+    cell.innerHTML = `<form class="form editform">
+      <div class="row3"><label>Name<input name="name" value="${esc(u.name)}" required></label>
+        <label>Email<input name="email" type="email" value="${esc(u.email)}" ${u.username ? '' : 'required'}></label>
+        <label>Role<select name="role"><option value="maker" ${u.role === 'maker' ? 'selected' : ''}>Maker</option><option value="admin" ${u.role === 'admin' ? 'selected' : ''}>Admin</option></select></label></div>
+      ${u.username ? `<p class="hint">Signs in with the username <b>${esc(u.username)}</b>${u.email ? ' or the email' : ''}.</p>` : ''}
+      <label class="check"><input type="checkbox" name="disabled" ${u.disabled ? 'checked' : ''} ${u.id === me ? 'disabled' : ''}> Turned off (can't sign in; their videos stay)</label>
+      <div class="actions wrap"><button type="submit" class="primary">Save</button><button type="button" data-link>Make a new sign-in link</button><button type="button" data-cancel>Cancel</button></div>
+      <div data-linkbox></div></form>`;
+    const form = cell.querySelector('form');
+    form.onsubmit = async (e) => {
+      e.preventDefault();
+      const f = new FormData(form);
+      try { await api(`/api/users/${u.id}`, { method: 'PUT', body: JSON.stringify({ name: f.get('name'), email: f.get('email'), role: f.get('role'), disabled: f.has('disabled') }) }); toast('Saved'); peopleView(); }
+      catch (err) { toast(err.message, 'bad'); }
+    };
+    form.querySelector('[data-cancel]').onclick = () => { row.hidden = true; };
+    form.querySelector('[data-link]').onclick = async () => {
+      if (u.hasPassword && !confirm(`Make a new sign-in link for ${u.name}? Their current password keeps working until they use it.`)) return;
+      try { const r = await post(`/api/users/${u.id}/link`); const box = form.querySelector('[data-linkbox]'); box.innerHTML = linkBox(r.link, u.name); wireCopy(box); }
+      catch (err) { toast(err.message, 'bad'); }
+    };
+    form.elements.name.focus();
+  });
+}
+
+async function aiKeysView() {
+  const st = await api('/api/ai-keys');
+  const ago = (iso) => iso ? `Tested ${when(iso)}` : '';
+  const card = (p) => {
+    const isDefault = p.id === st.defaultProvider && p.source;
+    const badge = !p.source ? '<span class="chip">No key</span>' : p.source === 'env' ? '<span class="chip review">From the server file</span>' : p.ok === false ? '<span class="chip failed">Not working</span>' : '<span class="chip done">Working</span>';
+    return `<section class="card keycard" data-p="${p.id}">
+      <div class="keyhead"><h2>${esc(p.label)}</h2>${badge}${isDefault ? '<span class="chip active">Default</span>' : ''}<span class="hint push">${esc(ago(p.testedAt))}</span></div>
+      ${p.source ? `<div class="row2">
+          <div class="fake-field"><span>Key</span><code>${p.id === 'openai' ? 'sk-' : ''}••••••••••••${esc(p.last4)}</code></div>
+          <label>Model<input name="model" value="${esc(p.model)}" list="models-${p.id}" placeholder="${esc(p.envModel)}"><datalist id="models-${p.id}"></datalist></label></div>
+        <div class="actions wrap"><button type="button" data-test>Test it</button><button type="button" data-replace>Replace key</button>${p.source === 'saved' ? '<button type="button" class="danger" data-remove>Remove</button>' : ''}<button type="button" data-save-model hidden>Save model</button></div>
+        <form class="form" data-new hidden><label>Paste the new key<input name="key" type="password" autocomplete="off" required></label>
+          <div class="actions"><button type="submit" class="primary">Save and test</button><button type="button" data-cancel>Cancel</button></div></form>`
+      : `<form class="form" data-new><label>Paste your key<input name="key" type="password" autocomplete="off" placeholder="sk-…" required></label>
+          <div class="actions wrap"><button type="submit" class="primary">Save and test</button><span class="hint">A key that doesn't work isn't saved.</span></div></form>`}
+    </section>`;
+  };
+  const withKey = st.providers.filter(p => p.source);
+  view.innerHTML = `<section class="narrow">
+    <h1>AI keys</h1><p class="lead">Paste a key here and it works straight away, with no restart. After saving, only its last 4 characters are ever shown again.</p>
+    ${st.providers.map(card).join('<br>')}<br>
+    ${withKey.length > 1 ? `<section class="card"><label class="form">Use this AI unless a video says otherwise<select id="default-ai">${withKey.map(p => `<option value="${p.id}" ${p.id === st.defaultProvider ? 'selected' : ''}>${esc(p.label)}</option>`).join('')}</select></label></section><br>` : ''}
+    <p class="hint">Only admins see this page. Keys are kept encrypted on your server and are never sent to anyone's browser. A key in the <code>.env</code> file keeps working, and shows here as "From the server file" until you replace it here.</p></section>`;
+  const models = (id, list) => { const dl = $(`#models-${id}`); if (dl) dl.innerHTML = list.map(m => `<option value="${esc(m)}">`).join(''); };
+  $$('.keycard').forEach(c => {
+    const id = c.dataset.p, newForm = c.querySelector('[data-new]');
+    newForm.onsubmit = async (e) => {
+      e.preventDefault(); const btn = newForm.querySelector('button[type=submit]'); btn.disabled = true; btn.textContent = 'Testing…';
+      try { const r = await api(`/api/ai-keys/${id}`, { method: 'PUT', body: JSON.stringify({ key: newForm.elements.key.value }) }); toast('Key saved and working'); await aiKeysView(); models(id, r.models || []); }
+      catch (err) { toast(err.message, 'bad'); btn.disabled = false; btn.textContent = 'Save and test'; }
+    };
+    c.querySelector('[data-replace]')?.addEventListener('click', () => { newForm.hidden = false; newForm.elements.key.focus(); });
+    c.querySelector('[data-cancel]')?.addEventListener('click', () => { newForm.hidden = true; });
+    c.querySelector('[data-remove]')?.addEventListener('click', async () => {
+      if (!confirm('Remove this key? New videos can\'t use this AI until a key is added again.')) return;
+      try { await api(`/api/ai-keys/${id}`, { method: 'DELETE' }); aiKeysView(); } catch (err) { toast(err.message, 'bad'); }
+    });
+    c.querySelector('[data-test]')?.addEventListener('click', async (e) => {
+      e.target.disabled = true; e.target.textContent = 'Testing…';
+      try { const r = await post(`/api/ai-keys/${id}/test`); toast('The key works'); await aiKeysView(); models(id, r.models || []); }
+      catch (err) { toast(err.message, 'bad'); aiKeysView(); }
+    });
+    const model = c.querySelector('input[name=model]'), saveModel = c.querySelector('[data-save-model]');
+    if (model) {
+      model.oninput = () => { saveModel.hidden = false; };
+      saveModel.onclick = async () => { try { await api(`/api/ai-keys/${id}/model`, { method: 'PUT', body: JSON.stringify({ model: model.value }) }); toast('Model saved'); aiKeysView(); } catch (err) { toast(err.message, 'bad'); } };
+    }
+  });
+  $('#default-ai')?.addEventListener('change', async (e) => { try { await api('/api/ai-keys/default', { method: 'PUT', body: JSON.stringify({ provider: e.target.value }) }); toast('Saved'); aiKeysView(); } catch (err) { toast(err.message, 'bad'); } });
+}
+
+async function accountView() {
+  if (ME.local) { view.innerHTML = '<h1>My account</h1><p class="lead">There are no accounts while ALLOW_NO_AUTH is on.</p>'; return; }
+  const a = await api('/api/account');
+  view.innerHTML = `<section class="narrow">
+    <h1>My account</h1><p class="lead">${esc(ME.email || ME.username)} · ${ROLE_NOTE[ME.role]}</p>
+    <section class="card"><h2>Name and theme</h2>
+      <form class="form" id="profile"><div class="row2"><label>Name<input name="name" value="${esc(ME.name)}" required maxlength="80"></label>
+        <fieldset class="radios inline"><legend>Theme</legend>${['system', 'light', 'dark'].map(t => `<label><input type="radio" name="t" value="${t}" ${ME.theme === t ? 'checked' : ''}> ${t[0].toUpperCase() + t.slice(1)}</label>`).join('')}</fieldset></div>
+        <div class="actions"><button type="submit">Save name</button><span class="hint">System follows your device's light or dark setting.</span></div></form></section><br>
+    <section class="card"><h2>Change password</h2>
+      <form class="form" id="pw"><div class="row2"><label>Current password<input name="current" type="password" autocomplete="current-password" required></label>
+        <label>New password<input name="password" type="password" autocomplete="new-password" minlength="12" placeholder="At least 12 characters" required></label></div>
+        <div class="actions"><button type="submit">Change password</button><span class="hint">This signs you out on your other devices.</span></div></form></section><br>
+    <section class="card"><h2>Script keys</h2>
+      <p class="hint">For scripts such as the course video maker. A script key makes videos as you, but can't sign in to this website or change people, AI keys or storage.</p>
+      <div id="newkey"></div>
+      <div class="keys">${a.keys.length ? a.keys.map(k => `<div class="keyrow"><span><b>${esc(k.name)}</b><br><span class="hint"><code>vdf_••••${esc(k.last4)}</code> · ${k.lastUsed ? `last used ${when(k.lastUsed)}` : 'never used'}</span></span><button type="button" class="small danger" data-revoke="${k.id}">Revoke</button></div>`).join('') : '<p class="hint">No keys yet.</p>'}</div>
+      <form class="form" id="mkkey"><div class="row-end"><label>Name for a new key<input name="name" placeholder="Course videos" maxlength="60"></label><button type="submit">Make a key</button></div></form></section><br>
+    <section class="card"><div class="row-end"><div><h2>Signed in on ${a.sessions} device${a.sessions === 1 ? '' : 's'}</h2><p class="hint">You stay signed in for 30 days on each device.</p></div>
+      <div class="actions wrap"><button type="button" id="everywhere">Sign out everywhere</button><button type="button" id="signout2">Sign out</button></div></div></section></section>`;
+  $('#profile').onsubmit = async (e) => { e.preventDefault(); try { const r = await api('/api/account', { method: 'PUT', body: JSON.stringify({ name: e.target.elements.name.value }) }); ME = r.user; showChrome(); toast('Saved'); } catch (err) { toast(err.message, 'bad'); } };
+  $$('input[name=t]').forEach(r => r.onchange = () => chooseTheme(r.value));
+  $('#pw').onsubmit = async (e) => {
+    e.preventDefault(); const f = e.target.elements;
+    try { await post('/api/account/password', { current: f.current.value, password: f.password.value }); e.target.reset(); toast('Password changed'); accountView(); } catch (err) { toast(err.message, 'bad'); }
+  };
+  $('#mkkey').onsubmit = async (e) => {
+    e.preventDefault();
+    try {
+      const r = await post('/api/account/keys', { name: e.target.elements.name.value });
+      await accountView();
+      $('#newkey').innerHTML = `<div class="linkbox"><p class="hint"><b>Copy this key now.</b> It won't be shown again.</p><div class="linkrow"><code>${esc(r.secret)}</code><button type="button" class="small" data-copy-link="${esc(r.secret)}">Copy</button></div></div>`;
+      wireCopy($('#newkey'));
+    } catch (err) { toast(err.message, 'bad'); }
+  };
+  $$('[data-revoke]').forEach(b => b.onclick = async () => { if (!confirm('Revoke this key? Scripts using it stop working.')) return; await api(`/api/account/keys/${b.dataset.revoke}`, { method: 'DELETE' }); accountView(); });
+  $('#everywhere').onclick = async () => { if (!confirm('Sign out on every device, including this one?')) return; await post('/api/account/sign-out-everywhere'); ME = null; signInView(); };
+  $('#signout2').onclick = () => $('#sign-out').click();
+}
+
 // ---------- router ----------
 async function route() {
   clearTimeout(timer);
   const h = location.hash || '#/';
-  const nav = h.startsWith('#/videos') || h.startsWith('#/job/') ? 'videos' : h.startsWith('#/settings') ? 'settings' : h.startsWith('#/storage') ? 'storage' : 'new';
-  $$('[data-nav]').forEach(a => a.classList.toggle('on', a.dataset.nav === nav));
+  if (h.startsWith('#/welcome/')) return welcomeView(h.slice(10));
+  if (!ME) return boot();
+  $('#acct').open = false;
+  const nav = h.startsWith('#/videos') || h.startsWith('#/job/') ? 'videos' : ['settings', 'storage', 'people', 'ai-keys', 'account'].find(k => h.startsWith(`#/${k}`)) || 'new';
+  $$('[data-nav]').forEach(a => { a.classList.toggle('on', a.dataset.nav === nav); if (a.classList.contains('on')) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
   try {
+    if (['#/people', '#/ai-keys', '#/storage'].some(x => h.startsWith(x)) && !ME.admin) throw new Error('Only an admin can open this page.');
     if (h.startsWith('#/job/')) await jobView(h.slice(6));
+    else if (h.startsWith('#/people')) await peopleView();
+    else if (h.startsWith('#/ai-keys')) await aiKeysView();
+    else if (h.startsWith('#/account')) await accountView();
     else if (h.startsWith('#/videos')) await listView();
     else if (h.startsWith('#/settings')) await settingsView();
     else if (h.startsWith('#/storage')) await storageView();
