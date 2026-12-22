@@ -1,8 +1,10 @@
-// HTTP server: the web UI, a small JSON API, and file downloads. No framework, no session state.
+// HTTP server: the web UI, a small JSON API, and file downloads. No framework.
+// Who may do what: see accounts.mjs. Browsers sign in with a session cookie; scripts send a script key
+// (Authorization: Bearer vdf_…) or Basic auth with their email and password.
 import http from 'node:http';
 import { createReadStream, statSync, existsSync, readFileSync, mkdirSync } from 'node:fs';
 import { join, resolve, extname } from 'node:path';
-import { timingSafeEqual, createHash } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import YAML from 'yaml';
 import { config, availableProviders } from './config.mjs';
 import { createJob, getJob, listJobs, deleteJob, save, event, jobDir, ACTIVE, recoverInterrupted, writeAtomic, draftPath, readJsonFile, QUEUE } from './jobs.mjs';
@@ -13,26 +15,58 @@ import { streamExportZip, publishText, outputPath } from './exports.mjs';
 import { usage, cleanBuilds, clearCache, streamBackup } from './storage.mjs';
 import { callJson } from './llm.mjs';
 import { briefFromMaterialMessages, BRIEF_KEYS } from './prompts.mjs';
+import * as accounts from './accounts.mjs';
+import * as aikeys from './aikeys.mjs';
+const { AuthError } = accounts;
 
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml',
   '.mp4': 'video/mp4', '.jpg': 'image/jpeg', '.png': 'image/png', '.yaml': 'text/yaml; charset=utf-8', '.py': 'text/x-python; charset=utf-8', '.log': 'text/plain; charset=utf-8',
   '.webp': 'image/webp', '.wav': 'audio/wav', '.srt': 'text/plain; charset=utf-8', '.vtt': 'text/vtt; charset=utf-8', '.txt': 'text/plain; charset=utf-8' };
 
-if (!config.auth.password && !config.auth.disabled) {
-  console.error('APP_PASSWORD is not set. Set it in .env (or set ALLOW_NO_AUTH=true for a trusted local network only).');
-  process.exit(1);
+if (!config.auth.disabled) {
+  const boot = await accounts.bootstrap();
+  if (boot.empty) {
+    console.error('No one can sign in yet. Set APP_PASSWORD in .env: it becomes the first admin\'s password (or set ALLOW_NO_AUTH=true for a trusted local network only).');
+    process.exit(1);
+  }
+  if (boot.created) console.log(`created the first admin, "${boot.login}", from APP_USER and APP_PASSWORD; add everyone else on the People page`);
 }
-if (!availableProviders().length) console.warn('warning: no OPENAI_API_KEY or DEEPSEEK_API_KEY set; only manual specs can be built');
+if (!availableProviders().length) console.warn('warning: no AI key is set; add one on the AI keys page (only hand-written specs can be built until then)');
 
-function authorized(req) {
-  if (config.auth.disabled) return true;
-  const h = req.headers.authorization || '';
-  if (!h.startsWith('Basic ')) return false;
-  const [u, ...rest] = Buffer.from(h.slice(6), 'base64').toString().split(':');
-  const p = rest.join(':');
-  const eq = (a, b) => { const A = Buffer.from(a), B = Buffer.from(b); return A.length === B.length && timingSafeEqual(A, B); };
-  return eq(u, config.auth.user) & eq(p, config.auth.password);
+// ---- who is asking ----
+const COOKIE = 'vdf_session';
+const LOCAL = { id: 'local', name: 'Local', email: '', role: 'admin', theme: 'system' };
+const cookieOf = (req) => /(?:^|;\s*)vdf_session=([A-Za-z0-9_-]+)/.exec(req.headers.cookie || '')?.[1] || null;
+const isHttps = (req) => req.socket.encrypted || String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim() === 'https';
+function setCookie(req, res, value, maxAge) {
+  res.setHeader('Set-Cookie', `${COOKIE}=${value}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAge}${isHttps(req) ? '; Secure' : ''}`);
 }
+const basicCache = new Map();
+/** { user, via } or null. via: session | key | basic | local. A wrong Basic password counts toward the sign-in pause. */
+async function authenticate(req) {
+  if (config.auth.disabled) return { user: LOCAL, via: 'local' };
+  const h = req.headers.authorization || '';
+  if (h.startsWith('Bearer ')) { const u = accounts.keyUser(h.slice(7).trim()); return u ? { user: u, via: 'key' } : null; }
+  if (h.startsWith('Basic ')) {
+    const [login, ...rest] = Buffer.from(h.slice(6), 'base64').toString().split(':');
+    const pw = rest.join(':');
+    const k = pw.startsWith(accounts.KEY_PREFIX) && accounts.keyUser(pw);
+    if (k) return { user: k, via: 'key' };
+    // scripts send Basic auth on every request: remember a good password for a minute instead of hashing each time
+    const ck = createHash('sha256').update(`${login}\0${pw}`).digest('hex'), hit = basicCache.get(ck);
+    if (hit && hit.until > Date.now()) { const u = accounts.getUser(hit.id); if (u && !u.disabled) return { user: u, via: 'basic' }; }
+    try { const u = await accounts.verifyLogin(login, pw); basicCache.set(ck, { id: u.id, until: Date.now() + 60000 }); return { user: u, via: 'basic' }; }
+    catch { basicCache.delete(ck); return null; }
+  }
+  const u = accounts.sessionUser(cookieOf(req));
+  return u ? { user: u, via: 'session' } : null;
+}
+// what a person may do: script keys act as makers, whoever made them
+const isAdmin = (who) => who.user.role === 'admin' && who.via !== 'key';
+const canChange = (who, job) => isAdmin(who) || (job.owner && job.owner === who.user.id);
+const me = (who) => ({ ...accounts.publicUser(who.user) || LOCAL, admin: isAdmin(who), local: who.via === 'local' });
+const origin = (req) => `${isHttps(req) ? 'https' : 'http'}://${req.headers['x-forwarded-host'] || req.headers.host}`;
+const inviteLink = (req, t) => `${origin(req)}/#/welcome/${t}`;
 
 const send = (res, code, body, type = 'application/json') => {
   res.writeHead(code, { 'Content-Type': type, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
@@ -67,12 +101,14 @@ function serveFile(req, res, path) {
 }
 
 // what the UI needs about a job
-function view(job, full = false) {
-  const v = { id: job.id, title: job.title, status: job.status, source: job.source, provider: job.provider, model: job.model,
+function view(job, full = false, who = null) {
+  const owner = { ownerId: job.owner || null, ownerName: job.owner ? (accounts.nameOf(job.owner) || 'someone removed') : null,
+    mine: !!(who && job.owner && job.owner === who.user.id), canChange: !!(who && canChange(who, job)) };
+  const v = { ...owner, id: job.id, title: job.title, status: job.status, source: job.source, provider: job.provider, model: job.model,
     createdAt: job.createdAt, updatedAt: job.updatedAt, attempts: job.attempts, usage: job.usage, outputs: job.outputs,
     error: job.error, failedStage: job.failedStage, problems: job.problems, summary: job.summary, brief: job.brief,
     look: job.look, versions: job.versions || [], storyboard: !!job.storyboard, parentId: job.parentId || null, duration: job.duration || null };
-  if (!full) return { id: v.id, title: v.title, status: v.status, createdAt: v.createdAt, outputs: v.outputs ? { duration: v.outputs.duration } : null, error: v.error,
+  if (!full) return { ...owner, id: v.id, title: v.title, status: v.status, createdAt: v.createdAt, outputs: v.outputs ? { duration: v.outputs.duration } : null, error: v.error,
     format: job.look?.format || 'landscape', thumb: job.outputs?.thumbnail ? true : false };
   const dir = jobDir(job.id);
   v.events = job.events;
@@ -110,9 +146,91 @@ const server = http.createServer(async (req, res) => {
     const url = new URL(req.url, 'http://x');
     const p = url.pathname;
     if (p === '/healthz') return send(res, 200, { ok: true });
-    if (!authorized(req)) {
-      res.writeHead(401, { 'WWW-Authenticate': 'Basic realm="vidifier", charset="UTF-8"' });
-      return res.end('authentication required');
+
+    // ---- signing in (no account needed) ----
+    if (p === '/api/login' && req.method === 'POST') {
+      const b = await body(req, 8192);
+      try {
+        const u = await accounts.verifyLogin(String(b.login || ''), String(b.password || ''));
+        setCookie(req, res, accounts.startSession(u), accounts.SESSION_DAYS * 86400);
+        return send(res, 200, { user: me({ user: u, via: 'session' }) });
+      } catch (e) { if (e instanceof AuthError) return bad(res, e.message, e.code); throw e; }
+    }
+    if (p === '/api/logout' && req.method === 'POST') { accounts.endSession(cookieOf(req)); setCookie(req, res, '', 0); return send(res, 200, { ok: true }); }
+    const im = p.match(/^\/api\/welcome\/([A-Za-z0-9_-]{20,})$/);
+    if (im) {
+      if (req.method === 'GET') { const f = accounts.inviteFor(im[1]); return f ? send(res, 200, { name: f.user.name, email: f.user.email || f.user.username, reset: !!f.user.pass }) : bad(res, 'This link has expired or was already used. Ask an admin for a new one.', 410); }
+      if (req.method === 'POST') {
+        const b = await body(req, 8192);
+        try { const u = await accounts.acceptInvite(im[1], b.password); setCookie(req, res, accounts.startSession(u), accounts.SESSION_DAYS * 86400); return send(res, 200, { user: me({ user: u, via: 'session' }) }); }
+        catch (e) { if (e instanceof AuthError) return bad(res, e.message, e.code); throw e; }
+      }
+    }
+
+    const isApi = p.startsWith('/api/');
+    const who = isApi ? await authenticate(req) : null;
+    if (isApi && !who) return send(res, 401, { error: 'Please sign in.', signIn: true });
+    // a browser's cookie only counts for requests this page made
+    if (who?.via === 'session' && !['GET', 'HEAD'].includes(req.method) && req.headers.origin && req.headers.origin !== origin(req))
+      return bad(res, 'request from another site refused', 403);
+    const adminOnly = () => { if (isAdmin(who)) return false; bad(res, who.via === 'key' ? 'script keys can\'t do this' : 'only an admin can do this', 403); return true; };
+    try {
+
+    // ---- me and my account ----
+    if (p === '/api/me' && req.method === 'GET') return send(res, 200, { user: me(who) });
+    if (p.startsWith('/api/account')) {
+      if (who.via === 'key' || who.via === 'local') return bad(res, who.via === 'key' ? 'script keys can\'t do this' : 'there are no accounts when ALLOW_NO_AUTH is on', 403);
+      const uid = who.user.id;
+      if (p === '/api/account' && req.method === 'GET') return send(res, 200, { user: me(who), keys: accounts.listKeys(uid), sessions: accounts.sessionCount(uid) });
+      if (p === '/api/account' && req.method === 'PUT') {
+        const b = await body(req, 8192);
+        if (b.theme !== undefined) accounts.setTheme(uid, String(b.theme));
+        if (b.name !== undefined) accounts.setName(uid, b.name);
+        return send(res, 200, { user: me(who) });
+      }
+      if (p === '/api/account/password' && req.method === 'POST') {
+        const b = await body(req, 8192);
+        await accounts.changePassword(uid, b.current, b.password);
+        accounts.endSessions(uid);
+        setCookie(req, res, accounts.startSession(accounts.getUser(uid)), accounts.SESSION_DAYS * 86400);
+        return send(res, 200, { ok: true });
+      }
+      if (p === '/api/account/keys' && req.method === 'POST') { const b = await body(req, 8192); return send(res, 201, accounts.makeKey(uid, b.name)); }
+      const km = p.match(/^\/api\/account\/keys\/([a-f0-9]{12})$/);
+      if (km && req.method === 'DELETE') { accounts.revokeKey(uid, km[1]); return send(res, 200, { keys: accounts.listKeys(uid) }); }
+      if (p === '/api/account/sign-out-everywhere' && req.method === 'POST') { accounts.endSessions(uid); setCookie(req, res, '', 0); return send(res, 200, { ok: true }); }
+      return bad(res, 'not found', 404);
+    }
+
+    // ---- people (admins) ----
+    if (p === '/api/users' || p.startsWith('/api/users/')) {
+      if (adminOnly()) return;
+      if (who.via === 'local') return bad(res, 'there are no accounts when ALLOW_NO_AUTH is on', 403);
+      if (p === '/api/users' && req.method === 'GET') return send(res, 200, { users: accounts.listUsers(), me: who.user.id });
+      if (p === '/api/users' && req.method === 'POST') {
+        const u = accounts.addUser(await body(req, 8192)), inv = accounts.makeInvite(u.id);
+        return send(res, 201, { user: accounts.publicUser(u), link: inviteLink(req, inv.token), expires: inv.expires });
+      }
+      const um = p.match(/^\/api\/users\/([a-f0-9]{12})(\/link)?$/);
+      if (um && !um[2] && req.method === 'PUT') return send(res, 200, { user: accounts.publicUser(accounts.updateUser(um[1], await body(req, 8192), who.user)) });
+      if (um && um[2] && req.method === 'POST') { const inv = accounts.makeInvite(um[1]); return send(res, 200, { link: inviteLink(req, inv.token), expires: inv.expires }); }
+      return bad(res, 'not found', 404);
+    }
+
+    // ---- AI keys (admins) ----
+    if (p === '/api/ai-keys' || p.startsWith('/api/ai-keys/')) {
+      if (adminOnly()) return;
+      if (p === '/api/ai-keys' && req.method === 'GET') return send(res, 200, aikeys.status());
+      if (p === '/api/ai-keys/default' && req.method === 'PUT') { aikeys.setDefault(String((await body(req, 8192)).provider || '')); return send(res, 200, aikeys.status()); }
+      const am = p.match(/^\/api\/ai-keys\/([a-z]+)(\/test|\/model)?$/);
+      if (am && !am[2] && req.method === 'PUT') { const b = await body(req, 8192); const models = await aikeys.saveKey(am[1], b.key, b.model); return send(res, 200, { ...aikeys.status(), models }); }
+      if (am && !am[2] && req.method === 'DELETE') { aikeys.removeKey(am[1]); return send(res, 200, aikeys.status()); }
+      if (am && am[2] === '/test' && req.method === 'POST') {
+        try { const models = await aikeys.retest(am[1]); return send(res, 200, { ...aikeys.status(), models }); }
+        catch (e) { if (e instanceof AuthError) return send(res, e.code, { error: e.message, ...aikeys.status() }); throw e; }
+      }
+      if (am && am[2] === '/model' && req.method === 'PUT') { aikeys.setModel(am[1], (await body(req, 8192)).model); return send(res, 200, aikeys.status()); }
+      return bad(res, 'not found', 404);
     }
 
     // ---- API ----
@@ -198,7 +316,8 @@ const server = http.createServer(async (req, res) => {
       }
     }
 
-    // ---- storage ----
+    // ---- storage (admins) ----
+    if (p.startsWith('/api/storage') && adminOnly()) return;
     if (p === '/api/storage' && req.method === 'GET') return send(res, 200, usage());
     if (p === '/api/storage/clean' && req.method === 'POST') {
       const b = await body(req);
@@ -209,19 +328,19 @@ const server = http.createServer(async (req, res) => {
     }
     if (p === '/api/storage/backup' && req.method === 'GET') return streamBackup(res, { videos: url.searchParams.get('videos') !== '0' });
 
-    if (p === '/api/jobs' && req.method === 'GET') return send(res, 200, { jobs: listJobs().map(j => view(j)), renderer: rendererStatus() });
+    if (p === '/api/jobs' && req.method === 'GET') return send(res, 200, { jobs: listJobs().map(j => view(j, false, who)), renderer: rendererStatus() });
 
     if (p === '/api/jobs' && req.method === 'POST') {
       const b = await body(req);
       let brief; try { brief = cleanBrief(b); } catch (e) { return bad(res, e.message); }
       if (!brief.brief) return bad(res, 'describe what the video should explain');
       if (!config.providers[brief.provider]?.apiKey) return bad(res, `provider "${brief.provider}" has no API key configured`);
-      const job = createJob(brief, 'ai');
+      const job = createJob(brief, 'ai', who.user.id);
       job.look = lookForJob(join(jobDir(job.id), 'spec'), { format: brief.format, useBrand: brief.useBrand });
       save(job);
       event(job, `Created (${config.providers[brief.provider].label}, ${brief.format}${job.look.brand ? ', brand kit' : ''}${brief.material ? `, ${brief.material.length.toLocaleString()} characters of material` : ''})`);
       enqueue(() => runJob(job));
-      return send(res, 201, view(job, true));
+      return send(res, 201, view(job, true, who));
     }
 
     if (p === '/api/jobs/manual' && req.method === 'POST') {
@@ -229,11 +348,11 @@ const server = http.createServer(async (req, res) => {
       let brief, spec;
       try { brief = cleanBrief({ ...b, provider: config.defaultProvider }); spec = YAML.parse(String(b.yaml || '')); }
       catch (e) { return bad(res, `could not read the spec: ${e.message}`); }
-      const job = createJob(brief, 'manual');
+      const job = createJob(brief, 'manual', who.user.id);
       writeAtomic(draftPath(job.id), JSON.stringify({ raw: { title: brief.title, summary: '', spec, compute_py: b.compute_py || null }, content: '' }));
       event(job, 'Created from a hand-written spec');
       enqueue(() => runJob(job, { kind: 'saved' }));
-      return send(res, 201, view(job, true));
+      return send(res, 201, view(job, true, who));
     }
 
     const m = p.match(/^\/api\/jobs\/([0-9a-f-]+)(\/[a-z-]+)?$/);
@@ -242,7 +361,10 @@ const server = http.createServer(async (req, res) => {
       if (!job) return bad(res, 'no such job', 404);
       const action = m[2] || '';
 
-      if (!action && req.method === 'GET') return send(res, 200, { job: view(job, true), renderer: rendererStatus() });
+      if (!action && req.method === 'GET') return send(res, 200, { job: view(job, true, who), renderer: rendererStatus() });
+      // watching and downloading is for everyone; changing a video is for its maker and admins
+      const changes = !['GET', 'HEAD'].includes(req.method) && action !== '/vertical';
+      if (changes && !canChange(who, job)) return bad(res, job.owner ? `only ${accounts.nameOf(job.owner) || 'its maker'} or an admin can change this video` : 'only an admin can change this video', 403);
 
       if (!action && req.method === 'DELETE') {
         if (ACTIVE.has(job.status)) return bad(res, 'the job is still running', 409);
@@ -253,7 +375,7 @@ const server = http.createServer(async (req, res) => {
         if (ACTIVE.has(job.status)) return bad(res, 'the job is already running', 409);
         job.status = 'queued'; event(job, 'Retry requested');
         enqueue(() => retryJob(job));
-        return send(res, 200, view(job, true));
+        return send(res, 200, view(job, true, who));
       }
 
       if (action === '/rebuild' && req.method === 'POST') {    // edited spec: same job, no AI
@@ -262,14 +384,14 @@ const server = http.createServer(async (req, res) => {
         let spec; try { spec = YAML.parse(String(b.yaml || '')); } catch (e) { return bad(res, `could not read the YAML: ${e.message}`); }
         if (!spec || typeof spec !== 'object') return bad(res, 'the YAML is empty');
         enqueue(startRebuild(job, spec, b.compute_py));
-        return send(res, 200, view(job, true));
+        return send(res, 200, view(job, true, who));
       }
 
       if (action === '/approve' && req.method === 'POST') {
         if (job.status !== 'review') return bad(res, 'this video is not waiting for approval', 409);
         job.status = 'queued'; event(job, 'Storyboard approved');
         enqueue(() => approveJob(job));
-        return send(res, 200, view(job, true));
+        return send(res, 200, view(job, true, who));
       }
 
       if (action === '/revise' && req.method === 'POST') {
@@ -283,23 +405,25 @@ const server = http.createServer(async (req, res) => {
           job.provider = alt.id;
         }
         try { enqueue(startRevision(job, instruction)); } catch (e) { return bad(res, e.message); }
-        return send(res, 200, view(job, true));
+        return send(res, 200, view(job, true, who));
       }
 
       if (action === '/narration' && req.method === 'POST') {
         if (ACTIVE.has(job.status)) return bad(res, 'the job is still running', 409);
         const b = await body(req);
         try { enqueue(startNarrationEdit(job, Array.isArray(b.beats) ? b.beats : [])); } catch (e) { return bad(res, e.message); }
-        return send(res, 200, view(job, true));
+        return send(res, 200, view(job, true, who));
       }
 
       if (action === '/vertical' && req.method === 'POST') {
         if (job.look?.format === 'vertical') return bad(res, 'this video is already vertical');
         if (!config.providers[job.provider]?.apiKey && !availableProviders().length) return bad(res, 'no AI provider has an API key configured');
         let made; try { made = startVerticalVersion(job); } catch (e) { return bad(res, e.message); }
-        if (!config.providers[made.job.provider]?.apiKey) { made.job.provider = availableProviders()[0].id; save(made.job); }
+        made.job.owner = who.user.id;
+        if (!config.providers[made.job.provider]?.apiKey) made.job.provider = availableProviders()[0].id;
+        save(made.job);
         enqueue(made.run);
-        return send(res, 201, view(made.job, true));
+        return send(res, 201, view(made.job, true, who));
       }
 
       if (action === '/storyboard' && req.method === 'GET') {
@@ -337,6 +461,7 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (p.startsWith('/api/')) return bad(res, 'not found', 404);
+    } catch (e) { if (e instanceof AuthError) return bad(res, e.message, e.code); throw e; }
 
     // ---- static UI ----
     const file = p === '/' ? 'index.html' : p.slice(1);

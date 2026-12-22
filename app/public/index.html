@@ -4,18 +4,38 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>vidifier</title>
+<meta name="color-scheme" content="dark light">
+<script>
+  // pick the theme before anything is drawn, so the page never flashes the wrong colours
+  try { const t = localStorage.getItem('vdf-theme') || 'system';
+    document.documentElement.dataset.theme = t === 'system' ? (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark') : t; } catch { document.documentElement.dataset.theme = 'dark'; }
+</script>
 <link rel="stylesheet" href="/style.css">
 </head>
 <body>
-<header class="top">
+<header class="top" id="top" hidden>
   <a href="#/" class="brand">vidifier</a>
   <nav>
     <a href="#/" data-nav="new">New video</a>
     <a href="#/videos" data-nav="videos">Videos</a>
     <a href="#/settings" data-nav="settings">Voice &amp; brand</a>
-    <a href="#/storage" data-nav="storage">Storage</a>
+    <a href="#/ai-keys" data-nav="ai-keys" data-admin hidden>AI keys</a>
+    <a href="#/people" data-nav="people" data-admin hidden>People</a>
+    <a href="#/storage" data-nav="storage" data-admin hidden>Storage</a>
   </nav>
   <span id="renderer" class="renderer" title="Renderer status"><i></i><span>renderer</span></span>
+  <details class="acct" id="acct">
+    <summary aria-label="Account menu"><span class="avatar" id="acct-initials"></span><span id="acct-name"></span></summary>
+    <div class="menu" role="group" aria-label="Account">
+      <a href="#/account" id="acct-link">My account</a>
+      <fieldset class="themes"><legend>Theme</legend>
+        <label><input type="radio" name="theme" value="system"> System</label>
+        <label><input type="radio" name="theme" value="light"> Light</label>
+        <label><input type="radio" name="theme" value="dark"> Dark</label>
+      </fieldset>
+      <button type="button" id="sign-out">Sign out</button>
+    </div>
+  </details>
 </header>
 
 <main id="view"></main>

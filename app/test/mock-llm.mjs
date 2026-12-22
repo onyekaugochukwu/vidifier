@@ -46,6 +46,11 @@ export function startMock(port = 4010) {
   const srv = http.createServer(async (req, res) => {
     let raw = ''; for await (const c of req) raw += c;
     const fail = (code, msg) => { res.writeHead(code, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: { message: msg } })); };
+    if (req.method === 'GET' && req.url.endsWith('/models')) {      // the AI keys page tests a key here
+      if (!/^Bearer \S+/.test(req.headers.authorization || '') || /bad-key/.test(req.headers.authorization)) return fail(401, 'invalid API key');
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      return res.end(JSON.stringify({ object: 'list', data: [{ id: 'gpt-test' }, { id: 'gpt-test-mini' }] }));
+    }
     if (req.method !== 'POST' || !req.url.endsWith('/chat/completions')) return fail(404, 'not found');
     if (!/^Bearer \S+/.test(req.headers.authorization || '')) return fail(401, 'missing API key');
     let body; try { body = JSON.parse(raw); } catch { return fail(400, 'bad JSON'); }

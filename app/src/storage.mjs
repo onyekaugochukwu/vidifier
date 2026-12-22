@@ -92,6 +92,9 @@ export async function streamBackup(res, { videos = true } = {}) {
   await z.addBuffer('RESTORE.txt', [
     'vidifier backup',
     '',
+    'People, their passwords and the AI keys are not in a backup. After a restore on a new server,',
+    'sign in with APP_USER and APP_PASSWORD from .env, then add people and AI keys again.',
+    '',
     'To restore on a new server (with vidifier set up and stopped):',
     '  docker compose down',
     '  docker run --rm -v vidifier_vidifier-data:/d -v "$PWD":/b python:3.13-alpine sh -c "python -m zipfile -e /b/<this file>.zip /d && chown -R 1000:1000 /d"',

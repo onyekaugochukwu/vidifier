@@ -44,11 +44,15 @@ You need a Linux machine with Docker Engine and the Compose plugin (Ubuntu/Debia
 git clone https://github.com/onyekaugochukwu/vidifier.git
 cd vidifier
 cp .env.example .env
-nano .env            # set APP_PASSWORD and OPENAI_API_KEY (and/or DEEPSEEK_API_KEY)
+nano .env            # set APP_PASSWORD (the first admin's password)
 docker compose up -d --build
 ```
 
-The first build takes 10–20 minutes (it downloads Chrome, PyTorch CPU and the speech model, and checks their checksums). After that, open `http://<server>:8080` and sign in as `admin` with your `APP_PASSWORD`.
+The first build takes 10–20 minutes (it downloads Chrome, PyTorch CPU and the speech model, and checks their checksums). After that, open `http://<server>:8080` and sign in as `admin` with your `APP_PASSWORD`. Then:
+
+- **AI keys** (menu): paste your OpenAI or DeepSeek key. It's tested before it's saved, works at once, and is stored encrypted.
+- **People** (menu): add everyone else. Each person gets a one-time link to choose their own password.
+- **People** → *Edit* on your own row: add your name and email, so you can sign in with your email. Pick a light or dark theme from the menu at the top right.
 
 **Your API key goes in `.env` on the server.** The `OPENAI_API_KEY` secret you added to GitHub is visible only to GitHub Actions. It is used by the CI workflow, never by your server. `.env` is in `.gitignore`, so don't commit it.
 
@@ -104,6 +108,21 @@ All jobs, videos and the render cache live in the `vidifier-data` Docker volume.
 
 A 2-minute video usually takes about 5–15 minutes on a 4-core machine; rendering takes most of that time.
 
+### People and sign-in
+- Everyone has their own sign-in. **Makers** make videos and change their own, plus voice and brand settings. **Admins** can also change anyone's videos and manage people, AI keys and storage. Everyone can watch and download every video, and the Videos page shows who made each.
+- **Adding someone:** People → *Add a person* gives a one-time link (valid for 3 days) that you send them. They choose their own password, at least 12 characters. A forgotten password works the same way: *Edit* → *Make a new sign-in link*. Vidifier sends no email.
+- **Turning someone off** stops their sign-ins and script keys at once. Their videos stay.
+- After 5 wrong passwords, sign-in for that account pauses for 15 minutes.
+- Sign-ins last 30 days per device. *My account* → *Sign out everywhere* ends them all.
+- **Scripts** (like `scripts/e2e.mjs` or a batch maker) use a **script key** from *My account*: send `Authorization: Bearer vdf_…`, or use it as the password in Basic auth. A script key acts as you, but as a maker: it can't manage people, AI keys or storage. Basic auth with an email and password also works.
+- People, passwords and AI keys live in `auth/` on the data volume, which backups leave out on purpose. After restoring a backup on a new server, sign in with `APP_USER` / `APP_PASSWORD` and add people and keys again.
+
+### AI keys (admins)
+Paste a key and press *Save and test*: vidifier asks the provider whether it works and only saves a working key. Keys are encrypted (AES-256-GCM) with a secret kept in `auth/secret.key`, or derived from `VIDIFIER_SECRET` if you set it; only the last 4 characters are ever shown. You can also change the model and the default AI there. A key in `.env` still works and shows as *From the server file* until you save one on the page.
+
+### Themes
+Light, dark, or *System* (follows the device). Each person picks theirs in the menu at the top right or on *My account*, and it follows them to other devices. Videos and the brand preview stay dark, because that's how the videos look.
+
 ### Voice & brand (settings page)
 - **Narration voice:** choose from 27 English voices (US and UK) and a speed from 0.75× to 1.3×. *Play a sample* makes a short clip with the renderer.
 - **Pronunciations:** a list of written word → how to say it (`kubectl` → "cube control", `etcd` → "et see dee"). It applies to every new video. Only the audio changes, so captions and on-screen text keep the written word. Each entry has a ▶ button to hear it.
@@ -128,9 +147,10 @@ Every AI request and response is saved in the job folder (`llm/NN-draft.json`, `
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `APP_USER` / `APP_PASSWORD` | `admin` / — | Basic-auth login. The app refuses to start without a password unless `ALLOW_NO_AUTH=true`. |
-| `OPENAI_API_KEY` | — | Enables OpenAI. |
-| `DEEPSEEK_API_KEY` | — | Enables DeepSeek. |
+| `APP_USER` / `APP_PASSWORD` | `admin` / — | The first admin, made on first start (then manage people in the app). The app refuses to start with no accounts and no password, unless `ALLOW_NO_AUTH=true`, which turns sign-in off entirely (trusted local networks only). |
+| `OPENAI_API_KEY` | — | Enables OpenAI. Optional: keys can be pasted on the AI keys page instead, and those win. |
+| `DEEPSEEK_API_KEY` | — | Enables DeepSeek. Same as above. |
+| `VIDIFIER_SECRET` | — | Optional. If set, AI keys are encrypted with a key derived from it instead of `auth/secret.key`. Changing it makes saved keys unreadable (paste them again). |
 | `LLM_PROVIDER` | `openai` | Default choice in the form. |
 | `OPENAI_MODEL` | `gpt-5.6` | Any chat-completions model that supports JSON mode. |
 | `DEEPSEEK_MODEL` | `deepseek-v4-pro` | |
