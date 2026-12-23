@@ -1,6 +1,6 @@
 // Checks that run in the app before a draft is handed to the renderer: shape of the AI's answer,
 // fixed normalisation, the renderer's own schema + semantic validation, and a KaTeX parse of all TeX.
-import { mkdtempSync, writeFileSync, rmSync, existsSync, copyFileSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, rmSync, existsSync, copyFileSync, cpSync } from 'node:fs';
 import { join, basename } from 'node:path';
 import { tmpdir } from 'node:os';
 import YAML from 'yaml';
@@ -67,7 +67,7 @@ function texOf(spec) {
 }
 
 /** Returns { stage, problems[] } for the first failing check, or null when the draft passes. */
-export function checkDraft(raw, normalized, { files = [] } = {}) {
+export function checkDraft(raw, normalized, { files = [], shots = null } = {}) {
   const shape = [];
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) shape.push('the answer must be a JSON object');
   else {
@@ -87,6 +87,7 @@ export function checkDraft(raw, normalized, { files = [] } = {}) {
     writeFileSync(join(dir, 'video.yaml'), YAML.stringify(spec));
     if (compute_py) writeFileSync(join(dir, 'compute.py'), compute_py);
     for (const f of files) if (existsSync(f)) copyFileSync(f, join(dir, basename(f)));
+    if (shots && existsSync(shots)) cpSync(shots, join(dir, 'shots'), { recursive: true });
     validateSpec(join(dir, 'video.yaml'));
   } catch (e) {
     return { stage: 'validate', problems: e.problems || [e.message] };

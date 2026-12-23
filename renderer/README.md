@@ -77,7 +77,8 @@ Checked with `examples/chain-rule` on Ubuntu 24.04:
 | `explainer build <video.yaml> [--no-render]` | Full pipeline. `--no-render` stops after QA (seconds, not minutes). |
 | `explainer verify <video.yaml>` | Re-run every check on the existing MP4 without re-rendering |
 | `explainer approve <video.yaml>` | Save the verified frames and audio fingerprint as the golden baseline (`golden/`). Later builds must match both. |
-| `explainer-docker test` | Negative tests: 13 planted defects must all be caught |
+| `explainer screen-text <image>` | Read the words on a screenshot (Tesseract) into `<image>.regions.json`, keeping any named regions already there |
+| `explainer-docker test` | Negative tests: 17 planted defects must all be caught |
 
 Outputs go to `<spec dir>/build/`:
 - `out/<video>.mp4`
@@ -149,6 +150,37 @@ Text fields accept `$TeX$` (rendered with KaTeX) and `**accent**`. In TeX, `\col
 (`data`, `param`, `loss`, `accent`, …).
 Every component needs an `id`, and may list `allowOverlap: [ids]` for intended overlaps.
 
+### Software walkthroughs (screenshots)
+
+For any tool with its own interface (Excel, Word, MS Project, Primavera, Tableau, Power BI…), a scene can show a
+real screenshot and point at parts of it. See `examples/sheet-walkthrough/`.
+
+| type | key props |
+|---|---|
+| `screen` | `image` (png/jpg/webp in the spec folder), `app` (title bar text), `frame` (window/plain), `layout` (full/left/right) or `x`,`y`,`width`,`height` |
+| `callout` | `screen`, a target, `style` (box/spotlight/underline/circle), `label`, `side`, `number` |
+| `cursor` | `screen`, optional target to start at |
+| `keys` | `keys: ["Ctrl", "C"]`, on a `screen` (bottom centre) or at `x`,`y` |
+| `typed` | `screen`, a target (the input box), `text`: typed out letter by letter |
+
+A **target** says which part of the screenshot, in screenshot pixels:
+- `region: total-cell`: a box named in `<image>.regions.json`
+- `text: "PivotTable"`: words read from the screenshot (`occurrence: 2` for the second match, top to bottom)
+- `box: [x, y, w, h]`: an exact box
+
+Run `explainer screen-text shots/sheet.png` once per screenshot to record its words, then add named regions by hand
+(or in the app). A target that doesn't match says which text on the screenshot looks similar.
+
+Three extra actions move things on screen. Each runs from its word for `duration` seconds:
+```yaml
+- { at: closely, zoom: { screen: s1, text: "PivotTable", scale: 2.2 } }   # scale 1–4; omit to fill ~60% of the view
+- { at: range,   zoom: { screen: s1, all: true } }                           # back to the whole screenshot
+- { at: Click,   move: { cursor: cur, text: "PivotTable", click: true } }    # glide, then a click ripple
+- { at: Insert,  hide: [data, selall] }                                      # fade out something shown earlier
+```
+Zoom keeps the screenshot covering its window. QA fails if a callout, its label or its number ends up outside the
+visible part of the screenshot after a zoom. Older specs are unaffected: their pages compile byte-for-byte as before.
+
 ### Beats and word anchors
 ```yaml
 - say: "Calling loss dot backward walks the graph in reverse."
@@ -158,7 +190,7 @@ Every component needs an `id`, and may list `allowOverlap: [ids]` for intended o
     - { at: start,    show: [title, subtitle], stagger: 0.4 }
 ```
 - `at` takes `start`, `end`, or any word in the narration; use `occurrence: 2` for its second use.
-- Each target is shown exactly once.
+- Each target is shown exactly once (and hidden at most once, after it is shown).
 - Every component (and every `.value` / `.deriv` / `.label`) must be shown at some point.
 
 Validation enforces all three rules.
@@ -179,6 +211,7 @@ word after a comma or full stop.
 | safe-area | A visible element crosses the theme's safe margin |
 | overlap | Visible elements from different components overlap (more than 3 px both ways) without `allowOverlap` |
 | fit | A node's label spills outside its box |
+| screens | Something placed on a screenshot (callout, label, number, cursor, typed text) is outside the visible part of it, e.g. zoomed away |
 | edges | An edge has no stroke or arrowhead, is under 12 px long, ends off-canvas, or passes through an unrelated node |
 | render | The renderer errors (lint is `--strict`). A stall is killed, stray browsers are cleaned up, and the render is retried once. |
 | streams | Video size or codec is wrong, audio is missing, or duration is off by more than 0.15 s |
@@ -200,7 +233,7 @@ Checkpoints are the middle and end of every beat, snapped to exact frame times.
 ## Known limitations (v1)
 
 - Layout is explicit coordinates. Automatic graph layout (ELK/dagre) is not built yet.
-- One theme, ten component types. No code-block component yet; Shiki is the plan.
+- One theme, fifteen component types. No code-block component yet; Shiki is the plan.
 - Word timing inside a phrase chunk is estimated (see above). Exact word timing needs a forced-alignment
   model, which couldn't be downloaded where v1 was built.
 - Narration numbers are written by hand in `say`. Nothing yet checks that they match the computed data.

@@ -197,7 +197,12 @@
             "loss-node",
             "grad-slot",
             "edge",
-            "equation"
+            "equation",
+            "screen",
+            "callout",
+            "cursor",
+            "keys",
+            "typed"
           ]
         }
       },
@@ -629,6 +634,289 @@
               }
             }
           }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "screen"
+              }
+            }
+          },
+          "then": {
+            "additionalProperties": false,
+            "required": [
+              "image"
+            ],
+            "properties": {
+              "id": {},
+              "type": {},
+              "allowOverlap": {},
+              "image": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_-]+(/[A-Za-z0-9_-]+)*\\.(png|jpg|jpeg|webp|PNG|JPG|JPEG|WEBP)$",
+                "description": "screenshot file in the spec folder, e.g. shots/insert-tab.png"
+              },
+              "app": {
+                "type": "string",
+                "maxLength": 40,
+                "description": "name shown in the window's title bar"
+              },
+              "frame": {
+                "enum": [
+                  "window",
+                  "plain"
+                ]
+              },
+              "layout": {
+                "enum": [
+                  "full",
+                  "left",
+                  "right"
+                ]
+              },
+              "x": {
+                "$ref": "#/definitions/num"
+              },
+              "y": {
+                "$ref": "#/definitions/num"
+              },
+              "width": {
+                "$ref": "#/definitions/num"
+              },
+              "height": {
+                "$ref": "#/definitions/num"
+              },
+              "regions": {
+                "type": "object",
+                "propertyNames": {
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9 _.-]{0,59}$"
+                },
+                "additionalProperties": {
+                  "type": "array",
+                  "minItems": 4,
+                  "maxItems": 4,
+                  "items": {
+                    "type": "number",
+                    "minimum": 0
+                  },
+                  "description": "[x, y, width, height] in screenshot pixels"
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "callout"
+              }
+            }
+          },
+          "then": {
+            "additionalProperties": false,
+            "required": [
+              "screen"
+            ],
+            "properties": {
+              "id": {},
+              "type": {},
+              "allowOverlap": {},
+              "screen": {
+                "$ref": "#/definitions/id"
+              },
+              "region": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9 _.-]{0,59}$",
+                "description": "a named region of the screenshot"
+              },
+              "text": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 80,
+                "description": "text visible on the screenshot; the box around it"
+              },
+              "occurrence": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 20
+              },
+              "box": {
+                "type": "array",
+                "minItems": 4,
+                "maxItems": 4,
+                "items": {
+                  "type": "number",
+                  "minimum": 0
+                },
+                "description": "[x, y, width, height] in screenshot pixels"
+              },
+              "style": {
+                "enum": [
+                  "box",
+                  "spotlight",
+                  "underline",
+                  "circle"
+                ]
+              },
+              "label": {
+                "type": "string",
+                "maxLength": 60
+              },
+              "side": {
+                "enum": [
+                  "auto",
+                  "above",
+                  "below",
+                  "left",
+                  "right"
+                ]
+              },
+              "number": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 99
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "cursor"
+              }
+            }
+          },
+          "then": {
+            "additionalProperties": false,
+            "required": [
+              "screen"
+            ],
+            "properties": {
+              "id": {},
+              "type": {},
+              "allowOverlap": {},
+              "screen": {
+                "$ref": "#/definitions/id"
+              },
+              "region": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9 _.-]{0,59}$",
+                "description": "a named region of the screenshot"
+              },
+              "text": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 80,
+                "description": "text visible on the screenshot; the box around it"
+              },
+              "occurrence": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 20
+              },
+              "box": {
+                "type": "array",
+                "minItems": 4,
+                "maxItems": 4,
+                "items": {
+                  "type": "number",
+                  "minimum": 0
+                },
+                "description": "[x, y, width, height] in screenshot pixels"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "keys"
+              }
+            }
+          },
+          "then": {
+            "additionalProperties": false,
+            "required": [
+              "keys"
+            ],
+            "properties": {
+              "id": {},
+              "type": {},
+              "allowOverlap": {},
+              "keys": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 5,
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 14
+                }
+              },
+              "screen": {
+                "$ref": "#/definitions/id"
+              },
+              "x": {
+                "$ref": "#/definitions/num"
+              },
+              "y": {
+                "$ref": "#/definitions/num"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "typed"
+              }
+            }
+          },
+          "then": {
+            "additionalProperties": false,
+            "required": [
+              "screen",
+              "text"
+            ],
+            "properties": {
+              "id": {},
+              "type": {},
+              "allowOverlap": {},
+              "screen": {
+                "$ref": "#/definitions/id"
+              },
+              "region": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9 _.-]{0,59}$",
+                "description": "a named region of the screenshot"
+              },
+              "text": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 80
+              },
+              "occurrence": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 20
+              },
+              "box": {
+                "type": "array",
+                "minItems": 4,
+                "maxItems": 4,
+                "items": {
+                  "type": "number",
+                  "minimum": 0
+                },
+                "description": "[x, y, width, height] in screenshot pixels"
+              }
+            }
+          }
         }
       ]
     },
@@ -636,8 +924,7 @@
       "type": "object",
       "additionalProperties": false,
       "required": [
-        "at",
-        "show"
+        "at"
       ],
       "properties": {
         "at": {
@@ -664,8 +951,137 @@
             "type": "string",
             "pattern": "^[a-zA-Z][a-zA-Z0-9_-]*(\\.(glow|value|deriv|label))?$"
           }
+        },
+        "hide": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "pattern": "^[a-zA-Z][a-zA-Z0-9_-]*(\\.(glow|value|deriv|label))?$"
+          },
+          "description": "fade these out (they must have been shown earlier)"
+        },
+        "zoom": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "screen"
+          ],
+          "properties": {
+            "screen": {
+              "$ref": "#/definitions/id"
+            },
+            "region": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9 _.-]{0,59}$",
+              "description": "a named region of the screenshot"
+            },
+            "text": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 80,
+              "description": "text visible on the screenshot; the box around it"
+            },
+            "occurrence": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 20
+            },
+            "box": {
+              "type": "array",
+              "minItems": 4,
+              "maxItems": 4,
+              "items": {
+                "type": "number",
+                "minimum": 0
+              },
+              "description": "[x, y, width, height] in screenshot pixels"
+            },
+            "all": {
+              "type": "boolean",
+              "description": "true: zoom back out to the whole screenshot"
+            },
+            "scale": {
+              "type": "number",
+              "minimum": 1,
+              "maximum": 4
+            },
+            "duration": {
+              "type": "number",
+              "minimum": 0.3,
+              "maximum": 3
+            }
+          }
+        },
+        "move": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "cursor"
+          ],
+          "properties": {
+            "cursor": {
+              "$ref": "#/definitions/id"
+            },
+            "region": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9 _.-]{0,59}$",
+              "description": "a named region of the screenshot"
+            },
+            "text": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 80,
+              "description": "text visible on the screenshot; the box around it"
+            },
+            "occurrence": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 20
+            },
+            "box": {
+              "type": "array",
+              "minItems": 4,
+              "maxItems": 4,
+              "items": {
+                "type": "number",
+                "minimum": 0
+              },
+              "description": "[x, y, width, height] in screenshot pixels"
+            },
+            "click": {
+              "type": "boolean"
+            },
+            "duration": {
+              "type": "number",
+              "minimum": 0.2,
+              "maximum": 3
+            }
+          }
         }
-      }
+      },
+      "anyOf": [
+        {
+          "required": [
+            "show"
+          ]
+        },
+        {
+          "required": [
+            "hide"
+          ]
+        },
+        {
+          "required": [
+            "zoom"
+          ]
+        },
+        {
+          "required": [
+            "move"
+          ]
+        }
+      ]
     },
     "beat": {
       "type": "object",

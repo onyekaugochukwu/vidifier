@@ -243,6 +243,41 @@ try {
   const vr = vjob.status === 'done' && await (await get(`/api/jobs/${vjob.id}/output?w=verifyReport`)).json();
   check(vr && vr.video.width === 1080 && vr.video.height === 1920 && !vr.problems.length, 'vertical video is 1080×1920 and verified');
 
+  section('software walkthrough: screenshots, text read from them, named regions');
+  const upload = (buf, name) => api('/api/screens', { method: 'POST', body: buf, headers: { 'Content-Type': 'application/octet-stream', 'X-Filename': encodeURIComponent(name) } });
+  check((await upload(Buffer.from('not an image at all'), 'notes.txt')).status === 400, 'a file that is not a PNG, JPEG or WebP is refused');
+  const shotPng = readFileSync(join(RENDERER, 'examples', 'sheet-walkthrough', 'shots', 'sheet.png'));
+  const up = await upload(shotPng, 'sheet.png');
+  const phr = up.json?.phrases?.map(x => x.text) || [];
+  check(up.status === 201 && up.json.width === 1920 && up.json.height === 1080 && up.json.ocr === 'ok' && up.json.words.length > 30, `screenshot uploaded and its text read (${up.json?.words?.length} words)`);
+  check(phr.some(t => /PivotTable/.test(t)) && phr.some(t => /Insert/.test(t)), 'the text found includes the ribbon labels');
+  check((await get(up.json.url)).headers.get('content-type') === 'image/png', 'the uploaded screenshot can be shown in the editor');
+  const regions = { data: [60, 300, 660, 572], 'formula-bar': [220, 212, 1680, 34], 'total-cell': [500, 872, 220, 44], 'name-box': [14, 212, 136, 34] };
+  const walkBrief = { title: 'Make a PivotTable', brief: 'Show how to summarise the sales table with a PivotTable, then add a total.', minutes: 1, kind: 'walkthrough', review: true };
+  check((await post('/api/jobs', walkBrief)).status === 400, 'a walkthrough without screenshots is refused');
+  check((await post('/api/jobs', { ...walkBrief, screens: [{ upload: up.json.id, regions: { '!bad': [0, 0, 10, 10] } }] })).status === 400, 'a region with an unusable name is refused');
+  check((await post('/api/jobs', { ...walkBrief, screens: [{ upload: 'ffffffffffffffff' }] })).status === 400, 'a screenshot that was never uploaded is refused');
+  const walkFrom = calls.length;
+  const wj = await post('/api/jobs', { ...walkBrief, screens: [{ upload: up.json.id, app: 'Ledger: sales.xlsx', note: 'The sales table; Insert then PivotTable on the ribbon.', regions }] });
+  check(wj.status === 201 && wj.json.screens.length === 1 && wj.json.screens[0].image === 'shots/01-sheet.png', 'walkthrough job made with its screenshot copied into the spec folder');
+  let wjob = await waitFor(wj.json.id, ['review'], 'W');
+  const wcalls = calls.slice(walkFrom);
+  check(wjob.status === 'review', 'the walkthrough passed checks and preflight');
+  check(wcalls[0]?.kind === 'walk-draft' && wcalls[0].walkRules && calls.find(c => c.kind === 'bad-anchor')?.walkRules === false, 'walkthrough rules are given only to walkthrough videos');
+  const cat = wcalls[0]?.catalog || '';
+  check(/image: shots\/01-sheet\.png \(1920×1080\), app: "Ledger: sales\.xlsx"/.test(cat) && /total-cell \[500,872,220,44\]/.test(cat) && /"[^"]*PivotTable[^"]*" @/.test(cat) && /Insert then PivotTable/.test(cat),
+    'the AI is told each screenshot\'s size, app, note, named regions and visible text');
+  check(wcalls[1]?.kind === 'walk-good' && wcalls[1].stageInPrompt === 'validate' && /PivotTabel/.test(wcalls[1].problems) && /looks similar: "PivotTable"/.test(wcalls[1].problems),
+    'pointing at text that is not on the screenshot fails the check, with the similar text named, and the AI fixes it');
+  const wspec = YAML.parse(await (await get(`/api/jobs/${wjob.id}/file?p=spec/video.yaml`)).text());
+  const side = JSON.parse(await (await get(`/api/jobs/${wjob.id}/file?p=${encodeURIComponent('spec/shots/01-sheet.png.regions.json')}`)).text());
+  check(wspec.scenes[0].components.some(c => c.type === 'screen' && c.image === 'shots/01-sheet.png') && side.regions['total-cell'] && side.words.length > 30, 'the spec uses the screenshot and its regions file sits next to it');
+  const wsb = (await api(`/api/jobs/${wjob.id}/storyboard`)).json;
+  check(wsb?.beats?.length === 6 && (await get(wsb.beats[3].frameUrl)).ok, 'the storyboard shows the walkthrough frames');
+  const wv = await post(`/api/jobs/${wjob.id}/vertical`);
+  check(wv.status === 201 && (await get(`/api/jobs/${wv.json.id}/file?p=${encodeURIComponent('spec/shots/01-sheet.png')}`)).ok && wv.json.screens.length === 1, 'a vertical version keeps the screenshots');
+  await waitFor(wv.json.id, ['review'], 'W vertical');
+
   section('storage');
   await post(`/api/jobs/${id}/approve`);
   job = await waitFor(id, ['done'], 'A render 2');

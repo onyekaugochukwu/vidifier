@@ -17,6 +17,7 @@ import { callJson } from './llm.mjs';
 import { briefFromMaterialMessages, BRIEF_KEYS } from './prompts.mjs';
 import * as accounts from './accounts.mjs';
 import * as aikeys from './aikeys.mjs';
+import { saveUpload, uploadMeta, uploadFile, cleanScreens, attachScreens, MAX_SCREENS, MAX_UPLOAD_BYTES } from './screens.mjs';
 const { AuthError } = accounts;
 
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml',
@@ -107,9 +108,10 @@ function view(job, full = false, who = null) {
   const v = { ...owner, id: job.id, title: job.title, status: job.status, source: job.source, provider: job.provider, model: job.model,
     createdAt: job.createdAt, updatedAt: job.updatedAt, attempts: job.attempts, usage: job.usage, outputs: job.outputs,
     error: job.error, failedStage: job.failedStage, problems: job.problems, summary: job.summary, brief: job.brief,
-    look: job.look, versions: job.versions || [], storyboard: !!job.storyboard, parentId: job.parentId || null, duration: job.duration || null };
+    look: job.look, versions: job.versions || [], storyboard: !!job.storyboard, parentId: job.parentId || null, duration: job.duration || null,
+    screens: (job.screens || []).map(sc => ({ ...sc, url: `/api/jobs/${job.id}/file?p=${encodeURIComponent('spec/' + sc.image)}` })) };
   if (!full) return { ...owner, id: v.id, title: v.title, status: v.status, createdAt: v.createdAt, outputs: v.outputs ? { duration: v.outputs.duration } : null, error: v.error,
-    format: job.look?.format || 'landscape', thumb: job.outputs?.thumbnail ? true : false };
+    format: job.look?.format || 'landscape', thumb: job.outputs?.thumbnail ? true : false, walkthrough: !!job.screens?.length };
   const dir = jobDir(job.id);
   v.events = job.events;
   v.files = {
@@ -136,6 +138,7 @@ function cleanBrief(b) {
     facts: s(b.facts, 6000), style: s(b.style, 2000), provider: s(b.provider || config.defaultProvider, 20).toLowerCase(),
     format: b.format === 'vertical' ? 'vertical' : 'landscape', useBrand: !!b.useBrand, review: b.review !== false,
     material: b.material ? clip(String(b.material)).text : '',
+    kind: b.kind === 'walkthrough' ? 'walkthrough' : 'concept',
   };
   if (!brief.title) throw new Error('a title is required');
   return brief;
@@ -237,7 +240,8 @@ const server = http.createServer(async (req, res) => {
     if (p === '/api/config' && req.method === 'GET') {
       const st = getSettings();
       return send(res, 200, { providers: availableProviders(), defaultProvider: config.defaultProvider, limits: config.limits, renderer: rendererStatus(),
-        hasBrand: hasBrand(st), presets: st.presets, materialTypes: MATERIAL_TYPES, maxMaterialChars: MAX_MATERIAL_CHARS });
+        hasBrand: hasBrand(st), presets: st.presets, materialTypes: MATERIAL_TYPES, maxMaterialChars: MAX_MATERIAL_CHARS,
+        maxScreens: MAX_SCREENS, maxScreenMB: MAX_UPLOAD_BYTES >> 20 });
     }
 
     // ---- settings ----
@@ -288,6 +292,19 @@ const server = http.createServer(async (req, res) => {
     const sm = p.match(/^\/api\/samples\/([a-f0-9]{16})\.wav$/);
     if (sm && req.method === 'GET') return serveFile(req, res, join(config.dataDir, 'samples', `${sm[1]}.wav`));
 
+    // ---- screenshots for walkthroughs: upload (text read by OCR), then sent with the new video ----
+    if (p === '/api/screens' && req.method === 'POST') {
+      const name = decodeURIComponent(String(req.headers['x-filename'] || ''));
+      try { return send(res, 201, await saveUpload(name, await raw(req, MAX_UPLOAD_BYTES + 1), who.user.id)); }
+      catch (e) { return bad(res, `could not use ${name || 'the image'}: ${e.message}`); }
+    }
+    const up = p.match(/^\/api\/screens\/([a-f0-9]{16})\.(png|jpg|webp)$/);
+    if (up && req.method === 'GET') {
+      const meta = uploadMeta(up[1]);
+      if (!meta || meta.ext !== up[2]) return bad(res, 'not found', 404);
+      return serveFile(req, res, uploadFile(up[1]));
+    }
+
     // ---- material: text from a file, and form fields from material ----
     if (p === '/api/material' && req.method === 'POST') {
       const name = decodeURIComponent(String(req.headers['x-filename'] || ''));
@@ -335,10 +352,14 @@ const server = http.createServer(async (req, res) => {
       let brief; try { brief = cleanBrief(b); } catch (e) { return bad(res, e.message); }
       if (!brief.brief) return bad(res, 'describe what the video should explain');
       if (!config.providers[brief.provider]?.apiKey) return bad(res, `provider "${brief.provider}" has no API key configured`);
+      let screens; try { screens = cleanScreens(b.screens); } catch (e) { return bad(res, e.message); }
+      if (brief.kind === 'walkthrough' && !screens.length) return bad(res, 'add at least one screenshot of the software');
+      if (brief.kind !== 'walkthrough') screens = [];
       const job = createJob(brief, 'ai', who.user.id);
       job.look = lookForJob(join(jobDir(job.id), 'spec'), { format: brief.format, useBrand: brief.useBrand });
+      job.screens = attachScreens(join(jobDir(job.id), 'spec'), screens);
       save(job);
-      event(job, `Created (${config.providers[brief.provider].label}, ${brief.format}${job.look.brand ? ', brand kit' : ''}${brief.material ? `, ${brief.material.length.toLocaleString()} characters of material` : ''})`);
+      event(job, `Created (${config.providers[brief.provider].label}, ${brief.format}${job.look.brand ? ', brand kit' : ''}${screens.length ? `, ${screens.length} screenshot${screens.length === 1 ? '' : 's'}` : ''}${brief.material ? `, ${brief.material.length.toLocaleString()} characters of material` : ''})`);
       enqueue(() => runJob(job));
       return send(res, 201, view(job, true, who));
     }

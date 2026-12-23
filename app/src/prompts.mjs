@@ -19,6 +19,7 @@ const EXAMPLES = [
   example('k8s-request', 'How a request reaches your Pod'),
   example('chain-rule', 'The chain rule, node by node'),
 ];
+const WALK_EXAMPLE = example('sheet-walkthrough', 'Make a PivotTable');
 
 export const OUTPUT_KEYS = ['title', 'spec', 'compute_py', 'summary'];
 
@@ -38,7 +39,8 @@ Return ONE JSON object, nothing else, with exactly these keys:
 - 1920×1080 canvas, dark background, 30 fps. A local voice reads each beat's "say" text.
 - A video is one or more scenes. A scene has components (what can appear) and beats (what is said, and what appears when).
 - Components start invisible. A beat's "do" actions fade them in when a given WORD of that beat is spoken.
-- The animation can only make things appear. Nothing moves, and nothing disappears until the scene ends.
+- Things appear when their word is spoken and stay until the scene ends. Only screenshot walkthroughs (see the extra
+  rules when screenshots are given) can also hide things, zoom and move a cursor.
 - Captions are optional (spec.captions). When on, they sit at the bottom: keep y > 900 free.
 
 # Components (every component needs a unique "id")
@@ -138,7 +140,46 @@ function materialBlock(brief) {
     '<<<MATERIAL', brief.material.trim(), 'MATERIAL>>>'];
 }
 
-export function draftMessages(brief, look) {
+const WALKTHROUGH = `
+# Software walkthroughs (this video has screenshots)
+The user gave screenshots of an application (listed in the request). Teach how to do the task in that application by
+showing the screenshots and pointing at parts of them. Never describe, name or point at buttons, menus or text that
+are not on the screenshots or in the user's notes: if a step needs a screen you don't have, say it in the narration
+only, briefly, and keep pointing at what you do have.
+
+Components (all need an id; "screen" says which screen component they sit on):
+- screen: {image: "shots/…" exactly as listed, app: short window title, layout: full|left|right}. Show it with "at": "start"
+  together with the title. full = the whole width under the title. left = left two thirds, with up to 6 short text
+  lines to the right at x 1320, y 300, 350, 400, … (size body, at most 28 characters each; small, at most 40).
+  right = right two thirds, text lines at x 82 with the same limits. Use left/right only when side notes help.
+- callout: highlights one part of a screen. {screen, a target, style: box|spotlight|underline|circle, label (at most 30
+  characters), number (1, 2, 3… for steps)}. spotlight dims everything else: use it for the one key button of a step.
+- cursor: a mouse pointer. {screen, optional target to start on}. Show it once, then move it.
+- keys: a keyboard shortcut. {keys: ["Ctrl", "Shift", "L"], screen} (drawn at the bottom of the screen).
+- typed: text being typed into a box. {screen, target (the input box), text}. It types itself out when shown.
+A target says which part of the screenshot: region: "name" (a named region from the list), text: "Insert" (visible text
+from the list: one word, part of a word, or consecutive words of one line; occurrence: 2 for the second match from the
+top), or box: [x, y, w, h] in image pixels. Prefer named regions, then text, then box.
+
+Extra actions in "do" (each still needs "at"):
+- { at: WORD, hide: [ids] } fades out callouts, keys or text shown earlier. Hide the last step's callout before the next.
+- { at: WORD, zoom: { screen: s1, text: "PivotTable", scale: 2 } } zooms the screenshot in on a target (scale 1.5–3;
+  leave scale out to fill most of the view). { zoom: { screen: s1, all: true } } zooms back out.
+- { at: WORD, move: { cursor: cur, text: "Insert", click: true } } glides the cursor to a target, then clicks.
+Rules that the checks enforce:
+- A screen is shown before anything on it; a cursor is shown before it moves; a screen is shown before it zooms.
+- After a zoom, every callout, label, number, cursor and typed text still showing must be inside the zoomed view.
+  So hide callouts before zooming elsewhere, and zoom back out (all: true) before pointing far away.
+- Each scene starts empty: a new scene needs its own screen component (it may reuse the same image file).
+Vertical videos: always layout full (the screenshot sits under the title, about y 170–560 for a wide screenshot);
+put notes under it at x 40, y 840, 882, 924 (at most 40 characters). Zoom in more often: the screenshot is small.
+Good pacing: one screenshot per scene; one action per sentence; zoom in for small things (ribbon buttons, menu items,
+column headers), and keep each step's narration to what the person should do and why.
+`;
+
+function screensBlock(screens) { return screens ? [``, screens] : []; }
+
+export function draftMessages(brief, look, screens = '') {
   const beats = Math.max(3, Math.round(brief.minutes * 5));
   const lines = [
     `Write the video described below. Return the JSON object only.`,
@@ -152,8 +193,8 @@ export function draftMessages(brief, look) {
   ];
   if (brief.facts?.trim()) lines.push(`Facts, data or wording that must be used:\n${brief.facts.trim()}`);
   if (brief.style?.trim()) lines.push(`Style notes:\n${brief.style.trim()}`);
-  lines.push(...materialBlock(brief));
-  return [{ role: 'system', content: SYSTEM }, { role: 'user', content: lines.join('\n') }];
+  lines.push(...materialBlock(brief), ...screensBlock(screens));
+  return [{ role: 'system', content: systemFor(screens) }, { role: 'user', content: lines.join('\n') }];
 }
 
 // Fields the app sets itself; they are left out of what the AI sees and re-added after.
@@ -161,7 +202,7 @@ export const APP_FIELDS = ['video', 'theme', 'format', 'captions', 'voice', 'pro
 export const forAi = (spec) => Object.fromEntries(Object.entries(spec || {}).filter(([k]) => !APP_FIELDS.includes(k)));
 
 /** Change an existing video as the user asked. `current` is {title, spec, compute_py, summary}. */
-export function reviseMessages(brief, look, current, instruction) {
+export function reviseMessages(brief, look, current, instruction, screens = '') {
   const lines = [
     `Here is an existing video in the JSON format you return. Change it as the user asks below and return the complete JSON object.`,
     `Keep everything the user did not ask to change exactly as it is: same scenes, components, ids, narration and anchors.`,
@@ -172,6 +213,7 @@ export function reviseMessages(brief, look, current, instruction) {
     `Captions: ${brief.captions ? 'on' : 'off'}`,
     ...lookLines(look),
     ...materialBlock(brief),
+    ...screensBlock(screens),
     ``,
     `Current video:`,
     JSON.stringify({ title: current.title, spec: forAi(current.spec), compute_py: current.compute_py || null, summary: current.summary || '' }),
@@ -179,12 +221,13 @@ export function reviseMessages(brief, look, current, instruction) {
     `The user's change request:`,
     instruction,
   ];
-  return [{ role: 'system', content: SYSTEM }, { role: 'user', content: lines.join('\n') }];
+  return [{ role: 'system', content: systemFor(screens) }, { role: 'user', content: lines.join('\n') }];
 }
 
 export const VERTICAL_INSTRUCTION = 'Turn this into a vertical video (Format: vertical, 720×1280) that teaches the same thing. '
   + 'Follow the vertical rules: shorter title and subtitle, graph nodes without x/y (laid out top to bottom), at most 2 nodes per row, '
-  + 'short labels, no deriv notes, lines under the graph at x 40. Split crowded scenes. Keep the narration unless a line must change to fit.';
+  + 'short labels, no deriv notes, lines under the graph at x 40. Split crowded scenes. Keep the narration unless a line must change to fit. '
+  + 'Screenshots: use layout full, move side notes under the screenshot, and zoom in on small parts before pointing at them.';
 
 /** Suggest the new-video form fields from the user's material. One call, JSON out. */
 export function briefFromMaterialMessages(material, hint = '') {
@@ -213,7 +256,9 @@ const HINTS = {
     + 'all nodes of one step share a column (landscape) or a row (vertical) and split its width or height evenly. '
     + 'So when two nodes without x/y overlap, that step has too many nodes or too-long labels/values: shorten them, '
     + 'drop data-node values, or change the forward edges so the nodes fall in different steps (or split the scene). '
-    + 'Moving x/y does nothing for nodes that have no x/y.',
+    + 'Moving x/y does nothing for nodes that have no x/y. '
+    + 'Problems on screenshots ("outside the visible part of screen"): hide the callout before the zoom, zoom less, '
+    + 'zoom back out (all: true) first, or move the label with side.',
 };
 
 export function repairMessages(previousMessages, previousContent, stage, problems) {
@@ -227,4 +272,14 @@ export function repairMessages(previousMessages, previousContent, stage, problem
   return [...previousMessages, { role: 'assistant', content: previousContent }, { role: 'user', content: msg }];
 }
 
-export const promptStats = () => ({ systemChars: SYSTEM.length });
+/** The system prompt, with the walkthrough rules and example added when the video has screenshots. */
+export function systemFor(screens) {
+  if (!screens) return SYSTEM;
+  return `${SYSTEM}${WALKTHROUGH}
+## Example 3 (a walkthrough; its screenshot shots/sheet.png had the named regions data, formula-bar, total-cell
+## and name-box, and the visible text included "Insert", "PivotTable" and "January")
+${JSON.stringify(WALK_EXAMPLE)}
+`;
+}
+
+export const promptStats = () => ({ systemChars: SYSTEM.length, walkthroughChars: systemFor('x').length });

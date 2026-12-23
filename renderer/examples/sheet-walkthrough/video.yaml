@@ -1,0 +1,60 @@
+# A software walkthrough built from a screenshot: callouts, a moving cursor that clicks, zoom, keys and
+# typed text. shots/sheet.png is a made-up spreadsheet app (make-screenshot.py); its text was read with
+# `explainer screen-text` and four regions were named by hand in shots/sheet.png.regions.json.
+video: sheet-walkthrough
+theme: dark-serif@1
+captions: false
+
+scenes:
+  - id: pivot
+    components:
+      - { id: title, type: title, text: "Make a PivotTable" }
+      - { id: s1, type: screen, image: shots/sheet.png, app: "Ledger: sales.xlsx" }
+      - { id: cur, type: cursor, screen: s1 }
+      - { id: data, type: callout, screen: s1, region: data, label: "Your data: A1 to C13" }
+      - { id: selall, type: keys, screen: s1, keys: ["Ctrl", "A"] }
+      - { id: tab, type: callout, screen: s1, text: "Insert", number: 1, label: "Insert tab" }
+      - { id: pivot, type: callout, screen: s1, text: "PivotTable", style: spotlight, number: 2, label: "PivotTable" }
+    beats:
+      - say: "Here is a small sales table. To summarise it, first click anywhere inside the data, so the app knows which table you mean."
+        do:
+          - { at: start, show: [title, s1] }
+          - { at: first, show: [cur] }
+          - { at: click, move: { cursor: cur, text: "January", click: true } }
+          - { at: data, show: [data] }
+      - say: "Press control A to select the whole table, then open the Insert tab at the top."
+        do:
+          - { at: control, show: [selall] }
+          - { at: Insert, hide: [data, selall] }
+          - { at: Insert, move: { cursor: cur, text: "Insert", click: true } }
+          - { at: tab, show: [tab] }
+      - say: "Now look closely at the ribbon. The PivotTable button sits at the far left, in the Tables group."
+        do:
+          - { at: closely, hide: [tab] }
+          - { at: closely, zoom: { screen: s1, text: "PivotTable", scale: 2.2 } }
+          - { at: PivotTable, move: { cursor: cur, text: "PivotTable" } }
+          - { at: left, show: [pivot] }
+      - say: "Click it, and the app builds a PivotTable from the range you selected."
+        do:
+          - { at: Click, move: { cursor: cur, text: "PivotTable", click: true, duration: 0.3 } }
+          - { at: range, zoom: { screen: s1, all: true } }
+
+  - id: total
+    components:
+      - { id: title2, type: title, text: "Add a total" }
+      - { id: s2, type: screen, image: shots/sheet.png, app: "Ledger: sales.xlsx", layout: left }
+      - { id: cell, type: callout, screen: s2, region: total-cell, label: "C14" }
+      - { id: formula, type: typed, screen: s2, region: formula-bar, text: "=SUM(C2:C13)" }
+      - { id: enter, type: keys, screen: s2, keys: ["Enter"] }
+      - { id: n1, type: text, x: 1320, y: 300, size: body, text: "**SUM** adds a range" }
+      - { id: n2, type: text, x: 1320, y: 350, size: small, color: muted, text: "C2:C13 is every month of sales" }
+    beats:
+      - say: "To add a total, select cell C fourteen, then type an equals sign and the SUM function."
+        do:
+          - { at: start, show: [title2, s2] }
+          - { at: fourteen, show: [cell] }
+          - { at: type, show: [formula] }
+          - { at: SUM, show: [n1, n2] }
+      - say: "Press Enter, and the total of all twelve months of sales appears in the cell."
+        do:
+          - { at: Enter, show: [enter] }

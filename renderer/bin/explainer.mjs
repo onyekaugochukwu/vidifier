@@ -5,6 +5,7 @@
 //   explainer build    <video.yaml> [--no-render]     validate → compute → tts → timeline → compile → qa → render → verify
 //   explainer verify   <video.yaml>                   re-run every check on the existing MP4 without re-rendering
 //   explainer approve  <video.yaml>                   record the last verified frames as the golden baseline
+//   explainer screen-text <image> [--keep-regions]    read a screenshot's text into <image>.regions.json (needs tesseract)
 import { join, dirname, resolve, basename } from 'node:path';
 import { rmSync, cpSync } from 'node:fs';
 import { validateSpec } from '../pipeline/validate.mjs';
@@ -14,8 +15,22 @@ import { ROOT, PipelineError, readJson, writeJson, log } from '../pipeline/util.
 
 const [cmd, specArg, ...flags] = process.argv.slice(2);
 if (cmd === 'doctor') process.exit(doctor() ? 1 : 0);
+if (cmd === 'screen-text' && specArg) {
+  // Saves the words so specs can say text: "PivotTable". Named regions already in the file are kept.
+  const { readScreenText } = await import('../pipeline/ocr.mjs');
+  const { imageSize } = await import('../pipeline/screens.mjs');
+  const { readFileSync, existsSync } = await import('node:fs');
+  const size = imageSize(readFileSync(specArg));
+  if (!size) { console.error(`${specArg} is not a PNG, JPEG or WebP image`); process.exit(1); }
+  const out = `${specArg}.regions.json`;
+  const old = existsSync(out) ? readJson(out) : {};
+  const words = await readScreenText(resolve(specArg));
+  writeJson(out, { width: size.width, height: size.height, regions: old.regions || {}, words });
+  console.log(`${words.length} words read from ${basename(specArg)} → ${out}`);
+  process.exit(0);
+}
 if (!cmd || !specArg) {
-  console.log('usage: explainer doctor\n       explainer <validate|build|verify|approve> <video.yaml> [--no-render] [--build-dir DIR]');
+  console.log('usage: explainer doctor\n       explainer <validate|build|verify|approve> <video.yaml> [--no-render] [--build-dir DIR]\n       explainer screen-text <image>');
   process.exit(2);
 }
 const specPath = resolve(specArg.endsWith('.yaml') || specArg.endsWith('.yml') ? specArg : join(specArg, 'video.yaml'));

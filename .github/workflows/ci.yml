@@ -58,6 +58,15 @@ jobs:
           -v "$PWD/renderer/examples:/work/examples" -w /work -e EXPLAINER_CACHE=/tmp/cache
           vidifier-renderer:latest build examples/k8s-short/video.yaml
 
+      - name: Software walkthrough (screenshot, callouts, cursor, zoom, keys, typing) renders and verifies
+        run: >
+          docker run --rm --init --shm-size=1g --network none --user "$(id -u):$(id -g)"
+          -v "$PWD/renderer/examples:/work/examples" -w /work -e EXPLAINER_CACHE=/tmp/cache
+          vidifier-renderer:latest build examples/sheet-walkthrough/video.yaml
+
+      - name: Screenshot text reading works in the app image
+        run: docker run --rm --entrypoint tesseract vidifier-app:latest --version
+
       - name: Whole app through Docker Compose with a mock AI
         run: |
           cp .env.example .env

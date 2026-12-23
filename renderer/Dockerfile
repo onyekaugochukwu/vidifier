@@ -5,7 +5,7 @@ FROM ubuntu:24.04
 
 ENV DEBIAN_FRONTEND=noninteractive LANG=C.UTF-8 TZ=UTC
 RUN apt-get update \
- && apt-get install -y --no-install-recommends ca-certificates curl xz-utils unzip ffmpeg fontconfig python3 python3-venv \
+ && apt-get install -y --no-install-recommends ca-certificates curl xz-utils unzip ffmpeg fontconfig python3 python3-venv tesseract-ocr \
  && rm -rf /var/lib/apt/lists/*
 
 # ---- Node (exact version, checksum-verified) ----

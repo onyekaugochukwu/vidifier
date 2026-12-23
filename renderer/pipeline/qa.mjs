@@ -6,6 +6,7 @@
 //   overlap     visible solid elements from different components don't overlap (unless allowOverlap)
 //   fit         node contents stay inside their node
 //   edges       edges stay on canvas, have visible arrowheads, and don't cross other nodes
+//   screens     callouts, labels, keys and typed text stay inside the visible part of their screenshot
 // Saves a screenshot per checkpoint for the render-parity check in verify.
 import http from 'node:http';
 import { readFileSync, existsSync } from 'node:fs';
@@ -70,6 +71,10 @@ const PAGE_PROBE = (S = 1) => {
         out.fits.push({ owner: el.dataset.owner, child: ch.className, parent: p, childRect: c });
     }
   });
+  // things placed on a screenshot must stay inside its visible part (zooming can push them out)
+  out.views = {}; out.onScreen = [];
+  document.querySelectorAll('.screen-view').forEach(el => { if (eff(el) >= 0.95) out.views[el.dataset.view] = rect(el); });
+  document.querySelectorAll('[data-screen]').forEach(el => { if (eff(el) >= 0.95) out.onScreen.push({ owner: el.dataset.owner, screen: el.dataset.screen, cls: el.className.split(' ')[0], rect: rect(el) }); });
   document.querySelectorAll('path.qa-edge').forEach(el => {
     const e = eff(el); if (e < 0.95) return;
     const len = el.getTotalLength(); const a = el.getPointAtLength(0), b = el.getPointAtLength(len);
@@ -102,6 +107,8 @@ export async function runQA(spec, theme, timeline, siteDir, outDir, sceneWindows
   for (const s of spec.scenes) for (const c of s.components) for (const o of c.allowOverlap || []) {
     allow.set(`${c.id}|${o}`, true); allow.set(`${o}|${c.id}`, true);
   }
+  // callouts, keys and typed text sit on their screenshot by design (their own overlaps are still checked)
+  for (const s of spec.scenes) for (const c of s.components) if (c.screen) { allow.set(`${c.id}|${c.screen}`, true); allow.set(`${c.screen}|${c.id}`, true); }
   // param-node symbols and equations are always TeX; elsewhere only $…$ is
   const hasMath = spec.scenes.some(sc => sc.components.some(c => c.type === 'param-node' || c.type === 'equation'))
     || /\$[^$]+\$/.test(JSON.stringify(spec.scenes));
@@ -165,6 +172,13 @@ export async function runQA(spec, theme, timeline, siteDir, outDir, sceneWindows
       }
       // fit
       for (const f of probe.fits) fail('fit', `content "${f.child}" spills outside "${f.owner}"`, t);
+      // screenshots
+      for (const o of probe.onScreen) {
+        const v = probe.views[o.screen]; if (!v) continue;
+        const r = o.rect, what = o.cls === 'callout' ? 'the highlighted part' : o.cls === 'callout-label' ? 'its label' : o.cls === 'callout-num' ? 'its number' : o.cls === 'typed' ? 'its text' : 'it';
+        if (r.x < v.x - 2 || r.y < v.y - 2 || r.x + r.w > v.x + v.w + 2 || r.y + r.h > v.y + v.h + 2)
+          fail('screens', `"${o.owner}": ${what} is outside the visible part of screen "${o.screen}" (zoomed away, or too near the edge: use side, a shorter label, or zoom out)`, t);
+      }
       // edges
       for (const e of probe.edges) {
         if (!e.strokeOk) fail('edges', `edge "${e.id}" has no visible stroke`, t);
