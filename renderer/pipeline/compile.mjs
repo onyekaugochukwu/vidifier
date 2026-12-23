@@ -3,6 +3,8 @@ import { cpSync, copyFileSync, writeFileSync, rmSync } from 'node:fs';
 import { join, extname } from 'node:path';
 import { RENDER, renderEdges, css, withDefaults, rich, scaleStyleAttrs } from '../components/index.mjs';
 import { autoLayout } from '../components/layout.mjs';
+import { renderScreen, renderCallout, renderCursor, renderTyped, renderKeys, cursorPoint } from '../components/screens.mjs';
+import { loadScreen, resolveRef, refOf, screenPlacement, zoomFor, OVERLAY_TYPES } from './screens.mjs';
 import { ensureDir, ROOT, log, PipelineError } from './util.mjs';
 
 export const targetSelector = (t) => {
@@ -34,14 +36,43 @@ export function compile(spec, theme, timeline, siteDir, specDir = '.') {
 
   let scenesHtml = '';
   const { sceneWindows } = timeline;
+  const geometry = new Map();   // "scene/id" -> screenshot size and placement, for zoom and cursor tweens
+  const typedIds = new Set(spec.scenes.flatMap(sc => sc.components.filter(c => c.type === 'typed').map(c => `${sc.id}/${c.id}`)));
+  const typedText = new Map(spec.scenes.flatMap(sc => sc.components.filter(c => c.type === 'typed').map(c => [`${sc.id}/${c.id}`, c.text])));
   for (const scene of spec.scenes) {
     const { start, end } = sceneWindows[scene.id];
 
     const comps = autoLayout(scene, scene.components.map(withDefaults), { vertical: !!theme.vertical });
     const nodes = new Map(comps.filter(c => /node$/.test(c.type)).map(c => [c.id, c]));
     let body = renderEdges(comps.filter(c => c.type === 'edge'), nodes, theme, W, H);
+
+    // screenshots: each screen holds its callouts, cursor and typed text (they zoom with it) and its keys
+    const onScreen = (c) => OVERLAY_TYPES.has(c.type) || (c.type === 'keys' && c.screen);
+    for (const c of comps.filter(x => x.type === 'screen')) {
+      let info;
+      try { info = loadScreen(specDir, c); } catch (e) { throw new PipelineError('compile', `screen "${c.id}": ${e.message}`); }
+      const place = screenPlacement(c, info, theme, !!spec.captions);
+      geometry.set(`${scene.id}/${c.id}`, { info, place });
+      ensureDir(join(siteDir, 'assets', 'screens'));
+      const src = `assets/screens/${scene.id}-${c.id}${extname(c.image).toLowerCase()}`;
+      copyFileSync(info.path, join(siteDir, src));
+      const at = (o) => { const r = resolveRef(info, refOf(o)); if (r.problem) throw new PipelineError('compile', `"${o.id}": ${r.problem}`); return r.box; };
+      let layer = '', fixed = '';
+      for (const o of comps.filter(x => onScreen(x) && x.screen === c.id)) {
+        if (o.type === 'callout') layer += renderCallout(o, place, at(o), place.view);
+        else if (o.type === 'typed') layer += renderTyped(o, place, at(o));
+        else if (o.type === 'cursor') {
+          const has = o.region !== undefined || o.text !== undefined || o.box !== undefined;
+          const startBox = has ? at(o) : null;
+          layer += renderCursor(o, place, startBox);
+          geometry.set(`${scene.id}/${o.id}`, { info, place, screen: c.id, start: cursorPoint(place, startBox) });
+        } else if (o.type === 'keys') fixed += renderKeys(o, true);
+      }
+      body += renderScreen(c, place, src, layer, fixed);
+    }
     for (const c of comps) {
-      if (c.type === 'edge') continue;
+      if (c.type === 'edge' || c.type === 'screen' || onScreen(c)) continue;
+      if (c.type === 'keys') { body += renderKeys(c, false); continue; }
       const r = RENDER[c.type];
       if (!r) throw new PipelineError('compile', `no renderer for component type "${c.type}"`);
       try { body += r(c, theme, W, H); }
@@ -68,8 +99,40 @@ export function compile(spec, theme, timeline, siteDir, specDir = '.') {
     audio += `<audio id="a-${b.scene}-${b.index + 1}" class="clip" src="assets/voice/${name}" data-start="${b.start}" data-duration="${b.duration}"></audio>\n`;
   }
 
-  const tweens = timeline.events.map(e =>
-    `tl.to(${JSON.stringify(targetSelector(e.target))},{opacity:${e.kind === 'show' ? 1 : 0},duration:${timeline.fade},ease:"power1.out"},${e.t});`).join('\n');
+  const S = theme.canvas.scale || 1;
+  const tweenList = timeline.events.map(e =>
+    `tl.to(${JSON.stringify(targetSelector(e.target))},{opacity:${e.kind === 'show' ? 1 : 0},duration:${timeline.fade},ease:"power1.out"},${e.t});`);
+  // typed text appears letter by letter once its box has faded in
+  for (const e of timeline.events) {
+    const key = `${e.scene}/${e.target}`;
+    if (e.kind !== 'show' || !typedIds.has(key)) continue;
+    const n = Math.max(1, [...typedText.get(key)].length);
+    const d = +Math.min(2.4, 0.07 * n + 0.2).toFixed(3);
+    tweenList.push(`tl.fromTo(${JSON.stringify(`#c-${e.target}-text`)},{clipPath:"inset(0 100% 0 0)"},{clipPath:"inset(0 0% 0 0)",duration:${d},ease:"steps(${n})"},${+(e.t + timeline.fade * 0.6).toFixed(3)});`);
+  }
+  // zooms and cursor moves
+  const fmtN = (v) => +(+v).toFixed(2);
+  for (const m of timeline.motions || []) {
+    const g = geometry.get(`${m.scene}/${m.target}`);
+    if (!g) throw new PipelineError('compile', `${m.kind} on "${m.target}": no screen for it`);
+    if (m.kind === 'zoom') {
+      let z = { scale: 1, x: 0, y: 0 };
+      if (!m.spec.all) {
+        const r = resolveRef(g.info, refOf(m.spec));
+        if (r.problem) throw new PipelineError('compile', `zoom: ${r.problem}`);
+        z = zoomFor(g.place, r.box, m.spec.scale);
+      }
+      tweenList.push(`tl.to(${JSON.stringify(`#c-${m.target}-zoom`)},{x:${fmtN(z.x * S)},y:${fmtN(z.y * S)},scale:${z.scale},transformOrigin:"0 0",duration:${m.duration},ease:"power2.inOut"},${m.t});`);
+    } else {
+      const r = resolveRef(g.info, refOf(m.spec));
+      if (r.problem) throw new PipelineError('compile', `move: ${r.problem}`);
+      const p = cursorPoint(g.place, r.box);
+      // a transform from where the cursor started (HyperFrames needs transforms for smooth motion)
+      tweenList.push(`tl.to(${JSON.stringify(`#c-${m.target}`)},{x:${fmtN((p.x - g.start.x) * S)},y:${fmtN((p.y - g.start.y) * S)},duration:${m.duration},ease:"power2.inOut"},${m.t});`);
+      if (m.spec.click) tweenList.push(`tl.fromTo(${JSON.stringify(`#c-${m.target}-click`)},{opacity:0.9,scale:0.25},{opacity:0,scale:1,duration:${timeline.clickSeconds},ease:"power1.out"},${+(m.t + m.duration).toFixed(3)});`);
+    }
+  }
+  const tweens = tweenList.join('\n');
 
   const html = `<!doctype html>
 <html lang="en">
@@ -77,7 +140,7 @@ export function compile(spec, theme, timeline, siteDir, specDir = '.') {
 <meta charset="UTF-8" />
 <link rel="stylesheet" href="vendor/katex.min.css" />
 <script src="vendor/gsap.min.js"></script>
-<style>${css(theme)}</style>
+<style>${css(theme, { screens: spec.scenes.some(sc => sc.components.some(c => c.type === 'screen' || c.type === 'keys')) })}</style>
 </head>
 <body>
 <div id="root" data-composition-id="main" data-start="0" data-duration="${timeline.total}" data-width="${theme.canvas.outWidth}" data-height="${theme.canvas.outHeight}">

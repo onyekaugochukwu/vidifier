@@ -14,19 +14,22 @@ import { runQA } from '../pipeline/qa.mjs';
 import { diffRatio, LIMITS } from '../pipeline/verify.mjs';
 
 const EX = join(ROOT, 'examples', 'chain-rule');
+const SW = join(ROOT, 'examples', 'sheet-walkthrough');
 const CACHE = process.env.EXPLAINER_CACHE || join(ROOT, '.cache');
 const base = readFileSync(join(EX, 'video.yaml'), 'utf8');
+const sheet = readFileSync(join(SW, 'video.yaml'), 'utf8');
 
-async function runToQA({ yaml = base, mutateHtml, themeDir }) {
+async function runToQA({ yaml = base, mutateHtml, themeDir, walkthrough = false }) {
   const dir = mkdtempSync(join(tmpdir(), 'neg-'));
-  cpSync(join(EX, 'compute.py'), join(dir, 'compute.py'));
+  if (walkthrough) cpSync(join(SW, 'shots'), join(dir, 'shots'), { recursive: true });
+  else cpSync(join(EX, 'compute.py'), join(dir, 'compute.py'));
   writeFileSync(join(dir, 'video.yaml'), yaml);
   if (themeDir) process.env.EXPLAINER_THEME_DIR = themeDir; else delete process.env.EXPLAINER_THEME_DIR;
   const { spec: raw, theme } = validateSpec(join(dir, 'video.yaml'));
   const spec = bind(raw, await computeData(raw, dir, CACHE));
   const timeline = buildTimeline(spec, theme, await synthesize(spec, theme, CACHE));
   const site = join(dir, 'build', 'site');
-  const { sceneWindows } = compile(spec, theme, timeline, site);
+  const { sceneWindows } = compile(spec, theme, timeline, site, dir);
   if (mutateHtml) writeFileSync(join(site, 'index.html'), mutateHtml(readFileSync(join(site, 'index.html'), 'utf8')));
   await runQA(spec, theme, timeline, site, join(dir, 'build', 'qa'), sceneWindows);
   return timeline;
@@ -87,6 +90,15 @@ const CASES = [
     setup: () => ({ yaml: replaceOnce(base, 'x: 1170, y: 560, w: 214,', 'x: 1170, y: 560, w: 150,') }) },
   { name: 'overlap that only appears on the last word of a scene', stage: 'qa', expect: '"a" overlaps "b"',
     setup: () => ({ yaml: twoScenes(310) }) },
+  // Software walkthroughs (screenshots)
+  { name: 'callout points at text that is not on the screenshot', stage: 'validate', expect: 'looks similar: "PivotTable"',
+    setup: () => ({ walkthrough: true, yaml: replaceOnce(sheet, 'text: "PivotTable", style: spotlight', 'text: "PivotTabel", style: spotlight') }) },
+  { name: 'screenshot file missing', stage: 'validate', expect: 'shots/missing.png',
+    setup: () => ({ walkthrough: true, yaml: replaceOnce(sheet, 'image: shots/sheet.png, app: "Ledger: sales.xlsx" }', 'image: shots/missing.png, app: "Ledger: sales.xlsx" }') }) },
+  { name: 'cursor moved before it is shown', stage: 'validate', expect: 'before it is shown',
+    setup: () => ({ walkthrough: true, yaml: replaceOnce(sheet, '{ at: first, show: [cur] }', '{ at: data, show: [cur] }') }) },
+  { name: 'zoom pushes a callout label off the visible screen', stage: 'qa', expect: 'outside the visible part of screen',
+    setup: () => ({ walkthrough: true, yaml: replaceOnce(sheet, 'zoom: { screen: s1, text: "PivotTable", scale: 2.2 }', 'zoom: { screen: s1, text: "Slicer", scale: 3 }') }) },
 ];
 
 let passed = 0;

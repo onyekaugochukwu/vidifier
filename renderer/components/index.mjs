@@ -5,6 +5,7 @@
 //           .qa-fit (children must stay inside), path.qa-edge (endpoints + markers checked).
 import katex from 'katex';
 import { autoWidth } from './layout.mjs';
+import { screenCss } from './screens.mjs';
 
 const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
@@ -131,9 +132,9 @@ export function renderEdges(edges, nodes, th, W, H) {
   return svg + `</svg>` + labels;
 }
 
-export function css(th) { return scalePx(cssLogical(th), th.canvas.scale || 1); }
+export function css(th, { screens = false } = {}) { return scalePx(cssLogical(th, screens), th.canvas.scale || 1); }
 
-function cssLogical(th) {
+function cssLogical(th, screens) {
   const c = th.colors, t = th.type, W = th.canvas.width, H = th.canvas.height;
   const g = [1, 3, 5].map(i => parseInt(c.accent.slice(i, i + 2), 16)).join(',');
   const faces = Object.values(th.fonts).flatMap(f => Object.entries(f.files).map(([wt, file]) =>
@@ -184,7 +185,7 @@ ${Object.entries(c).map(([k, v]) => `.col-${k}{color:${v}}`).join('')}
 .equation .katex .boxed{border-color:${c.accent};border-width:2px}
 .caption{left:50%;transform:translateX(-50%);bottom:${th.vertical ? 160 : 28}px;max-width:${Math.min(1500, W - 80)}px;padding:10px 22px;border-radius:8px;background:rgba(0,0,0,0.55);font-size:${t.caption}px;color:${c.text};text-align:center;line-height:1.3}
 ${th.vertical ? `.caption{width:${W - 80}px}` : ''}
-.brand-logo{right:${th.vertical ? 34 : 40}px;top:${th.vertical ? 34 : 36}px;height:${th.vertical ? 44 : 56}px;width:auto;max-width:${th.vertical ? 180 : 240}px;object-fit:contain;object-position:right center}
+${screens ? screenCss(th) + '\n' : ''}.brand-logo{right:${th.vertical ? 34 : 40}px;top:${th.vertical ? 34 : 36}px;height:${th.vertical ? 44 : 56}px;width:auto;max-width:${th.vertical ? 180 : 240}px;object-fit:contain;object-position:right center}
 .brand-clip{position:absolute;left:0;top:0;width:${W}px;height:${H}px}
 .brand-card{position:absolute;left:0;top:0;width:${W}px;height:${H}px;background:${c.bg};display:flex;flex-direction:column;align-items:center;justify-content:center;gap:22px;text-align:center;padding:0 ${th.vertical ? 50 : 80}px}
 .brand-card .bc-logo{height:${th.vertical ? 72 : 96}px;width:${Math.round(W * 0.5)}px;object-fit:contain;margin-bottom:12px;flex:none}

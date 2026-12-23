@@ -19,6 +19,7 @@ import { callJson } from './llm.mjs';
 import { draftMessages, reviseMessages, repairMessages, VERTICAL_INSTRUCTION } from './prompts.mjs';
 import { normalize, checkDraft, lookOf } from './checks.mjs';
 import { save, event, jobDir, writeAtomic, readJsonFile, draftPath, hasDraft, QUEUE, createJob } from './jobs.mjs';
+import { screensCatalog, copyShots } from './screens.mjs';
 
 const REPAIRABLE = new Set(['compute', 'bind', 'timeline', 'compile', 'qa']);
 const IMAGE = /\.(png|jpe?g|webp|svg)$/i;
@@ -105,9 +106,12 @@ function saveVersion(job, label) {
   job.versions = [...(job.versions || []), { n, at: new Date().toISOString(), label: label.slice(0, 200), yaml: `spec/history/v${tag}.yaml`, ...(hasPy ? { py: `spec/history/v${tag}.py` } : {}) }];
 }
 
-const baseFor = (job, info) => info.kind === 'revise'
-  ? reviseMessages(job.brief, job.look, info.current, info.instruction)
-  : draftMessages(job.brief, job.look);
+const baseFor = (job, info) => {
+  const screens = screensCatalog(specDir(job), job.screens);
+  return info.kind === 'revise'
+    ? reviseMessages(job.brief, job.look, info.current, info.instruction, screens)
+    : draftMessages(job.brief, job.look, screens);
+};
 const labelFor = (info) => info.label || (info.kind === 'revise' ? `Change: ${info.instruction}` : 'First draft');
 
 // ---------- the procedure ----------
@@ -149,7 +153,7 @@ export async function runJob(job, start = { kind: 'draft' }) {
       for (let fix = 0; ; fix++) {
         draft = normalize(raw, job.brief, manual ? null : job.look);
         writeAtomic(draftPath(job.id), JSON.stringify({ raw, content, normalized: draft, base: info }, null, 2));
-        const failed = checkDraft(raw, draft, { files: imagesIn(specDir(job)) });
+        const failed = checkDraft(raw, draft, { files: imagesIn(specDir(job)), shots: join(specDir(job), 'shots') });
         if (!failed) break;
         event(job, `Check failed (${failed.stage}): ${failed.problems.length} problem(s)`, 'warn');
         if (manual) throw new JobFailed(failed.stage, 'The spec has problems.', failed.problems);
@@ -283,6 +287,8 @@ export function startVerticalVersion(parent) {
   job.parentId = parent.id;
   job.look = { ...lookOf(current.spec), format: 'vertical' };
   for (const f of imagesIn(specDir(parent))) copyFileSync(f, join(specDir(job), f.split('/').pop()));
+  copyShots(specDir(parent), specDir(job));
+  if (parent.screens?.length) job.screens = parent.screens;
   save(job);
   event(job, `Vertical version of "${parent.title}" (${parent.id})`);
   return { job, run: () => runJob(job, { kind: 'revise', instruction: VERTICAL_INSTRUCTION, current, label: 'Vertical version' }) };

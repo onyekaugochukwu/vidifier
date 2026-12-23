@@ -108,6 +108,29 @@ All jobs, videos and the render cache live in the `vidifier-data` Docker volume.
 
 A 2-minute video usually takes about 5–15 minutes on a 4-core machine; rendering takes most of that time.
 
+### Software walkthroughs (Excel, Word, MS Project, Primavera, Power BI, Tableau…)
+For tools you use through their screens rather than through code, choose **Walk through software** at the top of the New video page.
+
+1. **Add screenshots** in the order the video uses them (up to 12). You can add a file, drop it on the page, or paste it with *Ctrl+V* straight after taking it. Full-window screenshots at normal size work best.
+2. The text on each screenshot is read automatically, so the AI can point at "PivotTable" or "Gantt Chart" by its label. For each screenshot you can give:
+   - the app or window title;
+   - a short note on what happens on that screen ("click Insert, then PivotTable").
+3. **Mark regions…** opens the screenshot full size. Mark the things that have no label, such as a range of cells, a chart or an icon:
+   - drag to draw a box;
+   - or click text to pick it (Shift-click adds more words);
+   - then give it a name.
+4. The AI writes the walkthrough from your screenshots only. It is told never to point at buttons or menus that aren't on them, and the checks enforce this. A callout on text that isn't on the screenshot fails, and the error names the nearest text that is there.
+
+What the video can do on a screenshot:
+- highlight a part with a box, spotlight, underline or circle, with a label and a step number;
+- move a mouse pointer to a part and click;
+- zoom in on small controls and back out;
+- show keyboard shortcuts;
+- type text into a box;
+- fade out the previous step's highlight.
+
+The layout checks also fail if a zoom would push a highlight off the visible part of the screenshot. *Change it* and *Make a vertical version* work as for any other video, and the screenshots carry over.
+
 ### People and sign-in
 - Everyone has their own sign-in. **Makers** make videos and change their own, plus voice and brand settings. **Admins** can also change anyone's videos and manage people, AI keys and storage. Everyone can watch and download every video, and the Videos page shows who made each.
 - **Adding someone:** People → *Add a person* gives a one-time link (valid for 3 days) that you send them. They choose their own password, at least 12 characters. A forgotten password works the same way: *Edit* → *Make a new sign-in link*. Vidifier sends no email.
@@ -188,7 +211,8 @@ cd app && npm ci && npm test   # starts a mock AI, the renderer worker and the a
 
 ## Limitations
 
-- Supported visuals are what the renderer's components can draw: computation graphs, node/edge diagrams, equations, code panels, tensors, highlights and notes. Briefs that need photos, screen recordings or 3D won't come out as hoped.
+- Supported visuals are what the renderer's components can draw: computation graphs, node/edge diagrams, equations, code panels, tensors, highlights and notes, plus your screenshots for software walkthroughs. Briefs that need photos, screen recordings or 3D won't come out as hoped.
+- Walkthroughs use still screenshots: a dialog opening or a menu dropping down needs its own screenshot. Text reading is English-only and can miss very small or low-contrast labels; mark those as regions. Screenshots are added when the video is made; to use a different one later, make a new video.
 - Narration voices are Kokoro's English voices (offline). Other languages are not supported yet.
 - The AI decides the content. The checks guarantee the video is *well-formed* (it renders, is readable, nothing overlaps, and timing matches the narration), but not that every statement is true. Read the spec, or watch the video, before publishing.
 - Renders run one at a time; extra jobs queue. A voice sample waits if a render is running.

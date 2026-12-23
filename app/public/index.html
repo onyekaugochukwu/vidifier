@@ -48,6 +48,16 @@
     </div>
     <p class="lead">Describe the video. The AI writes a spec, code checks it, and the renderer builds the video the same way every time.</p>
 
+    <fieldset class="kinds" id="kinds">
+      <legend>What kind of video?</legend>
+      <label class="kind"><input type="radio" name="kind" value="concept" form="new-form" checked>
+        <span class="kind-icon" aria-hidden="true"><i></i><i></i><i></i></span>
+        <span><b>Explain an idea</b><br><span class="opt">Diagrams, equations and highlights, built up as they are said</span></span></label>
+      <label class="kind"><input type="radio" name="kind" value="walkthrough" form="new-form">
+        <span class="kind-icon win" aria-hidden="true"><i></i></span>
+        <span><b>Walk through software</b><br><span class="opt">Your screenshots of Excel, Word, MS Project, Primavera, Power BI… with callouts, a cursor, zoom and keys</span></span></label>
+    </fieldset>
+
     <details class="material" id="material-box">
       <summary>Start from material you already have <span class="opt">notes, a transcript, a document</span></summary>
       <div class="form">
@@ -68,6 +78,18 @@
       <label>What should it explain?
         <textarea name="brief" required rows="6" placeholder="Follow one HTTP request from the browser through DNS, the load balancer, Ingress, the Service and kube-proxy to a Pod, and back. Make clear that the load balancer and Ingress are separate layers."></textarea>
       </label>
+      <section class="screens" id="screens-box" hidden>
+        <div class="screens-head">
+          <span><b>Screenshots</b> <span class="opt">in the order the video uses them, up to <span id="max-screens">12</span></span></span>
+          <label class="filebtn">Add screenshots…<input type="file" id="screen-files" accept="image/png,image/jpeg,image/webp" multiple hidden></label>
+        </div>
+        <div class="dropzone" id="dropzone" tabindex="0">
+          <p><b>Drop screenshots here, or paste one</b> (<kbd>Ctrl</kbd>+<kbd>V</kbd>)</p>
+          <p class="hint">Full-window screenshots at normal size work best. The text on each one is read automatically, so the video can point at a button by its label. Mark anything without a label (a range of cells, an icon, a chart) as a named region.</p>
+        </div>
+        <ol id="screen-list" class="screen-list"></ol>
+      </section>
+
       <div class="row">
         <label>Audience<input name="audience" value="beginners" list="audiences"></label>
         <datalist id="audiences"><option value="beginners"><option value="students who know the basics"><option value="experienced engineers"></datalist>
@@ -104,6 +126,29 @@
       </form>
     </details>
   </section>
+</template>
+
+<template id="tpl-regions">
+  <dialog class="regions-dlg" id="regions-dlg">
+    <div class="rd-head">
+      <h2 id="rd-title">Mark regions</h2>
+      <label class="check"><input type="checkbox" id="rd-words" checked> Show text found <span class="opt" id="rd-count"></span></label>
+      <button type="button" class="primary" id="rd-done">Done</button>
+    </div>
+    <div class="rd-body">
+      <div class="rd-stage" id="rd-stage"><img id="rd-img" alt=""><svg id="rd-svg"></svg></div>
+      <aside class="rd-side">
+        <p class="hint"><b>Drag</b> over the screenshot to draw a box, or <b>click</b> text to pick it (<kbd>Shift</kbd>-click to add more). Then name it.</p>
+        <form id="rd-form" class="form">
+          <label>Name<input id="rd-name" maxlength="60" placeholder="e.g. sales-data, chart-area" disabled></label>
+          <div class="actions"><button type="submit" id="rd-save" disabled>Save region</button><button type="button" id="rd-clear" class="small" disabled>Clear</button></div>
+        </form>
+        <h3>Regions <span class="opt" id="rd-n"></span></h3>
+        <ul id="rd-list" class="rd-list"></ul>
+        <p class="hint">You don't need a region for anything with readable text: the AI can point at <i>“PivotTable”</i> directly.</p>
+      </aside>
+    </div>
+  </dialog>
 </template>
 
 <script src="/app.js" type="module"></script>

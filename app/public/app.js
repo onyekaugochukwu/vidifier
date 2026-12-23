@@ -99,10 +99,17 @@ async function newView() {
     btn.disabled = false;
   };
 
+  const screens = setupScreens(cfg, form);
+
   form.onsubmit = async (e) => {
     e.preventDefault();
     const f = new FormData(form), b = Object.fromEntries(f.entries());
     b.captions = f.has('captions'); b.useBrand = f.has('useBrand'); b.review = f.has('review'); b.material = mat.value;
+    if (b.kind === 'walkthrough') {
+      if (screens.busy()) { $('#new-hint').textContent = 'Wait for the screenshots to finish uploading.'; return; }
+      b.screens = screens.list();
+      if (!b.screens.length) { $('#new-hint').textContent = 'Add at least one screenshot of the software.'; $('#dropzone').focus(); return; }
+    }
     const btn = form.querySelector('button[type=submit]'); btn.disabled = true; $('#new-hint').textContent = 'Starting…';
     try { const job = await post('/api/jobs', b); location.hash = `#/job/${job.id}`; }
     catch (err) { $('#new-hint').textContent = err.message; btn.disabled = false; }
@@ -114,6 +121,182 @@ async function newView() {
     try { const job = await post('/api/jobs/manual', b); location.hash = `#/job/${job.id}`; }
     catch (err) { toast(err.message, 'bad'); }
   };
+}
+
+// ---------- screenshots (walkthrough videos) ----------
+const PLACEHOLDER = {
+  concept: { title: 'How a request reaches a Kubernetes Pod', brief: 'Follow one HTTP request from the browser through DNS, the load balancer, Ingress, the Service and kube-proxy to a Pod, and back. Make clear that the load balancer and Ingress are separate layers.' },
+  walkthrough: { title: 'Summarise sales with a PivotTable in Excel', brief: 'Show how to turn the monthly sales table into a summary by region: select the data, open Insert, choose PivotTable, then drag Region to Rows and Sales to Values. Point out the shortcut for selecting the table.' },
+};
+const regionSlug = (s) => String(s).trim().replace(/[^A-Za-z0-9 _.-]+/g, '-').replace(/^[^A-Za-z0-9]+/, '').slice(0, 60);
+
+function setupScreens(cfg, form) {
+  const box = $('#screens-box'), listEl = $('#screen-list'), drop = $('#dropzone');
+  $('#max-screens').textContent = cfg.maxScreens;
+  let shots = [], uploading = 0;
+
+  const kindChanged = () => {
+    const kind = form.elements.kind.value;
+    box.hidden = kind !== 'walkthrough';
+    form.elements.title.placeholder = PLACEHOLDER[kind].title;
+    form.elements.brief.placeholder = PLACEHOLDER[kind].brief;
+  };
+  for (const r of $$('input[name=kind]')) r.onchange = kindChanged;
+  kindChanged();
+
+  const meta = (s) => {
+    const n = Object.keys(s.regions).length;
+    const read = s.ocr === 'ok' ? `${s.words.length} word${s.words.length === 1 ? '' : 's'} of text read` : `<span class="warn">text not read: ${esc(s.ocr)}</span>`;
+    return `${s.width}×${s.height} · ${read} · ${n ? `${n} region${n === 1 ? '' : 's'}: ${Object.keys(s.regions).map(esc).join(', ')}` : 'no regions'}`;
+  };
+  const draw = () => {
+    listEl.innerHTML = shots.map((s, i) => s.pending ? `<li class="shot pending"><div class="thumb"><span class="spin"></span></div><div class="shot-body"><b>${esc(s.name)}</b><p class="hint">Uploading and reading the text…</p></div></li>`
+      : `<li class="shot" data-i="${i}">
+        <button type="button" class="thumb" data-a="regions" title="Mark regions"><img src="${s.url}" alt="Screenshot ${i + 1}"><span class="n">${i + 1}</span></button>
+        <div class="shot-body">
+          <label>App or window title <input data-f="app" value="${esc(s.app)}" maxlength="60" placeholder="e.g. Excel: sales.xlsx"></label>
+          <label><span>What happens on this screen <span class="opt">helps the AI</span></span><textarea data-f="note" rows="2" maxlength="1000" placeholder="e.g. Click Insert, then PivotTable. The Create PivotTable box opens.">${esc(s.note)}</textarea></label>
+          <div class="shot-foot"><span class="hint">${meta(s)}</span>
+            <span class="btns"><button type="button" class="small" data-a="regions">Mark regions…</button><button type="button" class="small" data-a="up" ${i ? '' : 'disabled'} aria-label="Move up">↑</button><button type="button" class="small" data-a="down" ${i < shots.length - 1 ? '' : 'disabled'} aria-label="Move down">↓</button><button type="button" class="small danger" data-a="remove">Remove</button></span></div>
+        </div></li>`).join('');
+    drop.classList.toggle('compact', shots.length > 0);
+  };
+  listEl.oninput = (e) => {
+    const li = e.target.closest('.shot'), f = e.target.dataset.f;
+    if (li && f) shots[+li.dataset.i][f] = e.target.value;
+  };
+  listEl.onclick = (e) => {
+    const btn = e.target.closest('[data-a]'), li = e.target.closest('.shot'); if (!btn || !li) return;
+    const i = +li.dataset.i, a = btn.dataset.a;
+    if (a === 'remove') shots.splice(i, 1);
+    if (a === 'up' && i > 0) [shots[i - 1], shots[i]] = [shots[i], shots[i - 1]];
+    if (a === 'down' && i < shots.length - 1) [shots[i + 1], shots[i]] = [shots[i], shots[i + 1]];
+    if (a === 'regions') return regionEditor(shots[i], i, draw);
+    draw();
+  };
+
+  async function add(files) {
+    files = [...files].filter(f => /^image\/(png|jpeg|webp)$/.test(f.type));
+    if (!files.length) return toast('Use PNG, JPEG or WebP screenshots', 'bad');
+    const room = cfg.maxScreens - shots.length;
+    if (files.length > room) toast(`Only ${cfg.maxScreens} screenshots per video; ${files.length - room} not added`, 'bad');
+    for (const file of files.slice(0, Math.max(0, room))) {
+      if (file.size > cfg.maxScreenMB * 1048576) { toast(`${file.name} is larger than ${cfg.maxScreenMB} MB`, 'bad'); continue; }
+      const slot = { pending: true, name: file.name || 'pasted screenshot' };
+      shots.push(slot); uploading++; draw();
+      try {
+        const r = await api('/api/screens', { method: 'POST', body: file, headers: { 'Content-Type': 'application/octet-stream', 'X-Filename': encodeURIComponent(slot.name) } });
+        const prevApp = [...shots].reverse().find(s => !s.pending && s.app)?.app || '';
+        Object.assign(slot, r, { pending: false, upload: r.id, app: prevApp, note: '', regions: {} });
+        if (r.ocr !== 'ok') toast(`The text on ${slot.name} could not be read. You can still mark regions by hand.`, 'bad');
+      } catch (err) { shots.splice(shots.indexOf(slot), 1); toast(err.message, 'bad'); }
+      uploading--; draw();
+    }
+  }
+  $('#screen-files').onchange = (e) => { add(e.target.files); e.target.value = ''; };
+  drop.ondragover = (e) => { e.preventDefault(); drop.classList.add('over'); };
+  drop.ondragleave = () => drop.classList.remove('over');
+  drop.ondrop = (e) => { e.preventDefault(); drop.classList.remove('over'); add(e.dataTransfer.files); };
+  // paste a screenshot anywhere on the page while making a walkthrough
+  const onPaste = (e) => {
+    if (box.hidden || !document.body.contains(box)) return;
+    const files = [...(e.clipboardData?.files || [])].filter(f => f.type.startsWith('image/'));
+    if (files.length) { e.preventDefault(); add(files); }
+  };
+  document.addEventListener('paste', onPaste);
+  window.addEventListener('hashchange', () => document.removeEventListener('paste', onPaste), { once: true });
+
+  return {
+    busy: () => uploading > 0,
+    list: () => shots.filter(s => !s.pending).map(s => ({ upload: s.upload, app: s.app, note: s.note, regions: s.regions })),
+  };
+}
+
+/** Draw and name boxes on a screenshot, or turn text found on it into a region. Edits shot.regions in place. */
+function regionEditor(shot, index, onClose) {
+  document.body.append($('#tpl-regions').content.cloneNode(true));
+  const dlg = $('#regions-dlg'), img = $('#rd-img'), svg = $('#rd-svg'), nameEl = $('#rd-name');
+  const W = shot.width, H = shot.height, NS = 'http://www.w3.org/2000/svg';
+  $('#rd-title').textContent = `Mark regions on screenshot ${index + 1}`;
+  $('#rd-count').textContent = `(${shot.words.length} words)`;
+  img.src = shot.url;
+  svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+  let sel = null, picked = new Set(), dragging = null, editing = null;
+
+  const el = (tag, attrs, parent = svg) => { const e = document.createElementNS(NS, tag); for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v); parent.append(e); return e; };
+  const union = (boxes) => { const x1 = Math.min(...boxes.map(b => b[0])), y1 = Math.min(...boxes.map(b => b[1])); return [x1, y1, Math.max(...boxes.map(b => b[0] + b[2])) - x1, Math.max(...boxes.map(b => b[1] + b[3])) - y1]; };
+  const toImg = (e) => { const r = svg.getBoundingClientRect(); return [Math.round((e.clientX - r.left) * W / r.width), Math.round((e.clientY - r.top) * H / r.height)]; };
+  const stroke = Math.max(2, Math.round(W / 640));
+
+  function render() {
+    svg.replaceChildren();
+    if ($('#rd-words').checked) shot.words.forEach((w, i) => {
+      const r = el('rect', { x: w.box[0] - 2, y: w.box[1] - 2, width: w.box[2] + 4, height: w.box[3] + 4, class: `word${picked.has(i) ? ' on' : ''}`, 'data-w': i, 'stroke-width': stroke });
+      el('title', {}, r).textContent = w.text;
+    });
+    for (const [n, b] of Object.entries(shot.regions)) {
+      el('rect', { x: b[0], y: b[1], width: b[2], height: b[3], class: `region${editing === n ? ' editing' : ''}`, 'stroke-width': stroke * 1.5 });
+      const t = el('text', { x: b[0] + 4, y: Math.max(b[1] - 6, 14 * W / 1000), class: 'rlabel', 'font-size': Math.round(14 * W / 1000) });
+      t.textContent = n;
+    }
+    if (sel) el('rect', { x: sel[0], y: sel[1], width: sel[2], height: sel[3], class: 'sel', 'stroke-width': stroke * 1.5 });
+    nameEl.disabled = $('#rd-save').disabled = $('#rd-clear').disabled = !sel;
+    $('#rd-n').textContent = `(${Object.keys(shot.regions).length})`;
+    $('#rd-list').innerHTML = Object.entries(shot.regions).map(([n, b]) => `<li data-n="${esc(n)}"><b>${esc(n)}</b> <span class="opt">${b[2]}×${b[3]} at ${b[0]},${b[1]}</span>
+      <span class="btns"><button type="button" class="small" data-r="edit">Redraw</button><button type="button" class="small danger" data-r="del">Delete</button></span></li>`).join('') || '<li class="hint">None yet.</li>';
+  }
+  const select = (box, suggest) => {
+    sel = box;
+    if (!editing && !nameEl.value && suggest) nameEl.value = regionSlug(suggest).toLowerCase().replace(/\s+/g, '-');
+    render(); nameEl.focus();
+  };
+
+  svg.onpointerdown = (e) => {
+    const w = e.target.dataset?.w;
+    if (w !== undefined) {   // a word: pick it (shift adds), and the selection is the box around the picked words
+      const i = +w;
+      if (!e.shiftKey) picked = new Set([i]); else picked.has(i) ? picked.delete(i) : picked.add(i);
+      if (!picked.size) { sel = null; return render(); }
+      const ws = [...picked].map(k => shot.words[k]);
+      return select(union(ws.map(x => x.box)).map((v, k) => k < 2 ? Math.max(0, v - 4) : v + 8), ws.map(x => x.text).join(' '));
+    }
+    const p = toImg(e); dragging = { x: p[0], y: p[1] }; picked.clear();
+    svg.setPointerCapture(e.pointerId);
+  };
+  svg.onpointermove = (e) => {
+    if (!dragging) return;
+    const [x, y] = toImg(e);
+    sel = [Math.max(0, Math.min(x, dragging.x)), Math.max(0, Math.min(y, dragging.y)), Math.abs(x - dragging.x), Math.abs(y - dragging.y)];
+    render();
+  };
+  svg.onpointerup = () => {
+    if (!dragging) return; dragging = null;
+    if (!sel || sel[2] < 6 || sel[3] < 6) { sel = null; return render(); }
+    sel = [sel[0], sel[1], Math.min(sel[2], W - sel[0]), Math.min(sel[3], H - sel[1])];
+    select(sel);
+  };
+  $('#rd-form').onsubmit = (e) => {
+    e.preventDefault();
+    const n = regionSlug(nameEl.value);
+    if (!n) return toast('Give the region a name', 'bad');
+    if (shot.regions[n] && editing !== n && !confirm(`Replace the region "${n}"?`)) return;
+    if (editing && editing !== n) delete shot.regions[editing];
+    shot.regions[n] = sel; sel = null; editing = null; picked.clear(); nameEl.value = '';
+    render();
+  };
+  $('#rd-clear').onclick = () => { sel = null; editing = null; picked.clear(); nameEl.value = ''; render(); };
+  $('#rd-list').onclick = (e) => {
+    const b = e.target.closest('[data-r]'), n = e.target.closest('li')?.dataset.n; if (!b || !n) return;
+    if (b.dataset.r === 'del') { delete shot.regions[n]; if (editing === n) editing = null; }
+    if (b.dataset.r === 'edit') { editing = n; sel = shot.regions[n]; nameEl.value = n; }
+    render();
+  };
+  $('#rd-words').onchange = render;
+  const close = () => { dlg.close(); dlg.remove(); onClose(); };
+  $('#rd-done').onclick = close;
+  dlg.oncancel = (e) => { e.preventDefault(); close(); };
+  render();
+  dlg.showModal();
 }
 
 // ---------- list ----------
@@ -188,7 +371,7 @@ async function jobView(id) {
         ${job.storyboard ? `<div class="card"><h3>Storyboard <span class="opt" id="sb-note"></span></h3><div id="storyboard" class="storyboard ${vertical ? 'tall' : ''}"><p class="hint">Loading…</p></div>
           ${mayEdit ? `<div class="actions sb-actions"><button id="save-narration" disabled>Save narration changes</button><span class="hint" id="sb-hint">Edits rebuild the storyboard without the AI. If an edit removes a word an animation waits for, the AI fixes that.</span></div>` : ''}</div><br>` : ''}
         ${canChange ? `<div class="card"><h3>Change it</h3>
-          <form id="revise" class="form"><textarea name="instruction" rows="3" placeholder="e.g. slow down beat 3, say “cluster IP” instead of “virtual IP”, and drop the last diagram"></textarea>
+          <form id="revise" class="form"><textarea name="instruction" rows="3" placeholder="${job.screens?.length ? 'e.g. zoom in on the Values box in beat 4, number the steps, and add the Ctrl+T shortcut' : 'e.g. slow down beat 3, say “cluster IP” instead of “virtual IP”, and drop the last diagram'}"></textarea>
           <div class="actions"><button type="submit">Make this change</button><span class="hint">One AI call (plus fixes if a check fails). You'll see the new storyboard before it renders; earlier versions stay under Versions.</span></div></form></div><br>` : ''}
         <div class="card">
           <div class="tabs"><button data-tab="events">Progress</button><button data-tab="versions">Versions${job.versions.length ? ` (${job.versions.length})` : ''}</button><button data-tab="spec">Spec</button><button data-tab="renderer">Renderer log</button></div>
@@ -197,6 +380,7 @@ async function jobView(id) {
       </div>
       <div>
         ${job.summary ? `<div class="card"><h3>Summary</h3>${esc(job.summary)}</div><br>` : ''}
+        ${job.screens?.length ? `<div class="card"><h3>Screenshots <span class="opt">${job.screens.length}</span></h3><div class="job-shots">${job.screens.map((sc, i) => `<a href="${sc.url}" target="_blank" title="${esc(sc.note || sc.image)}"><img src="${sc.url}" alt="Screenshot ${i + 1}" loading="lazy"><span>${i + 1}${sc.app ? ` · ${esc(sc.app)}` : ''}</span></a>`).join('')}</div></div><br>` : ''}
         ${out?.mp4 ? `<div class="card" id="publish"><h3>Ready to publish</h3><p class="hint">Loading…</p></div><br>` : ''}
         ${!vertical && !active && job.files.spec && job.source !== 'manual' ? `<div class="card"><h3>Vertical version</h3><p class="hint">Re-lays this video out for Shorts, Reels and TikTok (9:16) as a new video. One AI call.</p><div class="btns"><button id="make-vertical">Make a vertical version</button></div></div><br>` : ''}
         ${out?.contactSheet ? `<div class="card"><h3>Key frames</h3><img class="sheet" src="${outp('contactSheet')}" alt="contact sheet"></div><br>` : ''}

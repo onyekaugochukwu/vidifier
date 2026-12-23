@@ -5,6 +5,7 @@ import { applyLook, lookProblems } from './look.mjs';
 import Ajv from 'ajv';
 import YAML from 'yaml';
 import { ROOT, PipelineError, splitWords, normWord } from './util.mjs';
+import { loadScreen, resolveRef, refOf, OVERLAY_TYPES } from './screens.mjs';
 
 const GENERIC_FAMILIES = ['serif', 'sans-serif', 'monospace', 'cursive', 'fantasy', 'system-ui', 'ui-serif',
   'ui-sans-serif', 'ui-monospace', 'ui-rounded', 'math', 'emoji', 'fangsong', 'inherit', 'initial', 'unset'];
@@ -63,23 +64,74 @@ export function validateSpec(specPath) {
       for (const o of c.allowOverlap || []) if (!byId.has(o)) problems.push(`${where}: "${c.id}" allowOverlap references unknown "${o}"`);
     }
 
+    // screenshots: the file, and every part of it something points at
+    const screens = new Map();
+    for (const c of scene.components) if (c.type === 'screen') {
+      try { screens.set(c.id, loadScreen(dirname(specPath), c)); }
+      catch (e) { problems.push(`${where}: screen "${c.id}": ${e.message}`); }
+    }
+    const screenRef = (owner, screenId, ref, required) => {
+      const s = byId.get(screenId);
+      if (!s) { problems.push(`${where}: "${owner}" refers to screen "${screenId}", which does not exist in this scene`); return; }
+      if (s.type !== 'screen') { problems.push(`${where}: "${owner}" refers to "${screenId}", which is a ${s.type}, not a screen`); return; }
+      const info = screens.get(screenId);
+      if (!info) return;
+      const hasRef = ref.region !== undefined || ref.text !== undefined || ref.box !== undefined;
+      if (!hasRef) { if (required) problems.push(`${where}: "${owner}" needs region, text or box to say which part of screen "${screenId}"`); return; }
+      const r = resolveRef(info, ref);
+      if (r.problem) problems.push(`${where}: "${owner}": ${r.problem}`);
+    };
+    for (const c of scene.components) {
+      if (OVERLAY_TYPES.has(c.type)) screenRef(c.id, c.screen, refOf(c), c.type !== 'cursor');
+      if (c.type === 'keys' && c.screen !== undefined) screenRef(c.id, c.screen, {}, false);
+      if (c.type === 'keys' && c.screen === undefined && (c.x === undefined || c.y === undefined)) problems.push(`${where}: keys "${c.id}" needs a screen, or x and y`);
+    }
+
     const graphNodes = scene.components.filter(c => NODE_TYPES.has(c.type));
     const placed = graphNodes.filter(c => c.x !== undefined && c.y !== undefined).length;
     if (placed && placed !== graphNodes.length)
       problems.push(`${where}: ${placed} of ${graphNodes.length} nodes have x/y; give all nodes positions or none (none = automatic layout)`);
     for (const c of graphNodes) if ((c.x === undefined) !== (c.y === undefined)) problems.push(`${where}: node "${c.id}" has only one of x/y`);
 
-    const shown = new Map();
+    const shown = new Map(), hidden = new Set();
     scene.beats.forEach((beat, bi) => {
       const words = splitWords(beat.say);
-      for (const a of beat.do || []) {
+      // check actions in the order they are spoken, not the order they are listed
+      const spokenAt = (a) => {
+        if (a.at === 'start') return -1;
+        if (a.at === 'end') return words.length + 1;
+        const w = normWord(a.at), occ = a.occurrence || 1;
+        let seen = 0;
+        for (let i = 0; i < words.length; i++) if (words[i] === w && ++seen === occ) return i + Math.min(Math.max(a.offset || 0, -0.4), 0.4);
+        return words.length;
+      };
+      const ordered = (beat.do || []).map((a, i) => ({ a, i, p: spokenAt(a) })).sort((x, y) => x.p - y.p || x.i - y.i).map(x => x.a);
+      for (const a of ordered) {
         if (a.at !== 'start' && a.at !== 'end') {
           const w = normWord(a.at);
           const count = words.filter(x => x === w).length;
           const occ = a.occurrence || 1;
           if (count < occ) problems.push(`${where} beat ${bi + 1}: anchor "${a.at}" (occurrence ${occ}) not found in narration; it appears ${count} time(s)`);
         }
-        for (const target of a.show) {
+        if (a.zoom) {
+          if (a.zoom.all) { const s = byId.get(a.zoom.screen); if (!s || s.type !== 'screen') problems.push(`${where} beat ${bi + 1}: zoom screen "${a.zoom.screen}" is not a screen in this scene`); }
+          else screenRef(`zoom in beat ${bi + 1}`, a.zoom.screen, refOf(a.zoom), true);
+          if (!shown.has(a.zoom.screen)) problems.push(`${where} beat ${bi + 1}: zoom on "${a.zoom.screen}" before it is shown`);
+        }
+        if (a.move) {
+          const cur = byId.get(a.move.cursor);
+          if (!cur || cur.type !== 'cursor') problems.push(`${where} beat ${bi + 1}: move needs a cursor component; "${a.move.cursor}" is ${cur ? `a ${cur.type}` : 'not in this scene'}`);
+          else {
+            screenRef(`move in beat ${bi + 1}`, cur.screen, refOf(a.move), true);
+            if (!shown.has(cur.id)) problems.push(`${where} beat ${bi + 1}: cursor "${cur.id}" moves before it is shown; show it in an earlier action`);
+          }
+        }
+        for (const target of a.hide || []) {
+          if (!shown.has(target)) problems.push(`${where} beat ${bi + 1}: "${target}" is hidden before it is shown`);
+          if (hidden.has(target)) problems.push(`${where}: "${target}" is hidden twice`);
+          hidden.add(target);
+        }
+        for (const target of a.show || []) {
           const [id, part] = target.split('.');
           const c = byId.get(id);
           if (!c) { problems.push(`${where} beat ${bi + 1}: show target "${target}" does not exist`); continue; }
@@ -89,6 +141,9 @@ export function validateSpec(specPath) {
           if (part === 'label' && !(c.type === 'edge' && c.label)) problems.push(`${where}: "${target}": component has no label`);
           if (shown.has(target)) problems.push(`${where}: "${target}" is shown twice (beats ${shown.get(target)} and ${bi + 1})`);
           shown.set(target, bi + 1);
+          // things on a screenshot appear with it or after it
+          const host = (OVERLAY_TYPES.has(c.type) || (c.type === 'keys' && c.screen)) ? c.screen : null;
+          if (host && byId.get(host)?.type === 'screen' && !shown.has(host)) problems.push(`${where} beat ${bi + 1}: "${target}" is shown before its screen "${host}"; show the screen first (an earlier action or earlier in the same list)`);
         }
       }
     });
