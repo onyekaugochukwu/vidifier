@@ -78,17 +78,7 @@
       <label>What should it explain?
         <textarea name="brief" required rows="6" placeholder="Follow one HTTP request from the browser through DNS, the load balancer, Ingress, the Service and kube-proxy to a Pod, and back. Make clear that the load balancer and Ingress are separate layers."></textarea>
       </label>
-      <section class="screens" id="screens-box" hidden>
-        <div class="screens-head">
-          <span><b>Screenshots</b> <span class="opt">in the order the video uses them, up to <span id="max-screens">12</span></span></span>
-          <label class="filebtn">Add screenshots…<input type="file" id="screen-files" accept="image/png,image/jpeg,image/webp" multiple hidden></label>
-        </div>
-        <div class="dropzone" id="dropzone" tabindex="0">
-          <p><b>Drop screenshots here, or paste one</b> (<kbd>Ctrl</kbd>+<kbd>V</kbd>)</p>
-          <p class="hint">Full-window screenshots at normal size work best. The text on each one is read automatically, so the video can point at a button by its label. Mark anything without a label (a range of cells, an icon, a chart) as a named region.</p>
-        </div>
-        <ol id="screen-list" class="screen-list"></ol>
-      </section>
+      <section class="screens" id="screens-box" hidden></section>
 
       <div class="row">
         <label>Audience<input name="audience" value="beginners" list="audiences"></label>
@@ -126,6 +116,19 @@
       </form>
     </details>
   </section>
+</template>
+
+<template id="tpl-screens">
+  <div class="screens-head">
+    <span><b>Screenshots</b> <span class="opt">in the order the video uses them, up to <span data-r="max">12</span></span></span>
+    <label class="filebtn">Add screenshots…<input type="file" data-r="files" accept="image/png,image/jpeg,image/webp" multiple hidden></label>
+  </div>
+  <div class="dropzone" data-r="drop" tabindex="0">
+    <p><b>Drop screenshots here, or paste one</b> (<kbd>Ctrl</kbd>+<kbd>V</kbd>)</p>
+    <p class="hint">Full-window screenshots at normal size work best. The text on each one is read automatically, so the video can point at a button by its label. Mark anything without a label (a range of cells, an icon, a chart) as a named region.</p>
+  </div>
+  <ol data-r="list" class="screen-list"></ol>
+  <input type="file" data-r="replace" accept="image/png,image/jpeg,image/webp" hidden>
 </template>
 
 <template id="tpl-regions">

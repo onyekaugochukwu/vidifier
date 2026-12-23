@@ -6,7 +6,7 @@
 //   catalog  what the AI is told about each screenshot: size, app, the user's note, named regions, visible text
 import { mkdirSync, writeFileSync, readFileSync, existsSync, readdirSync, statSync, rmSync, copyFileSync, cpSync } from 'node:fs';
 import { join } from 'node:path';
-import { randomBytes } from 'node:crypto';
+import { randomBytes, createHash } from 'node:crypto';
 import { config } from './config.mjs';
 
 const { imageSize } = await import(join(config.rendererDir, 'pipeline', 'screens.mjs'));
@@ -73,25 +73,93 @@ const cleanBox = (b, w, h) => {
 };
 
 /**
- * Check the screens sent with a new video: [{upload, app, note, regions: {name: [x,y,w,h]}}].
+ * Check the screens sent with a video: [{upload, app, note, regions: {name: [x,y,w,h]}}]. On a finished video,
+ * an entry can instead keep one of its screenshots: {keep: "shots/…", app, note, regions}.
  * Returns a clean list, or throws a message for the person.
  */
-export function cleanScreens(list) {
+export function cleanScreens(list, { specDir = null, current = [] } = {}) {
   if (!Array.isArray(list) || !list.length) return [];
   if (list.length > MAX_SCREENS) throw new Error(`at most ${MAX_SCREENS} screenshots per video`);
   return list.map((s, i) => {
+    if (s?.keep !== undefined) {
+      const had = current.find(c => c.image === s.keep);
+      if (!specDir || !had) throw new Error(`screenshot ${i + 1} is not one of this video's screenshots`);
+      const m = { width: had.width, height: had.height };
+      return { keep: had.image, app: String(s.app || '').trim().slice(0, 60), note: String(s.note || '').trim().slice(0, 1000), regions: cleanRegions(s.regions, m, i) };
+    }
     const m = uploadMeta(s?.upload);
     if (!m || !existsSync(uploadFile(m.id))) throw new Error(`screenshot ${i + 1} is no longer on the server; add it again`);
-    const regions = {};
-    for (const [name, box] of Object.entries(s.regions && typeof s.regions === 'object' ? s.regions : {}).slice(0, 60)) {
-      const n = String(name).trim();
-      if (!REGION_NAME.test(n)) throw new Error(`screenshot ${i + 1}: "${n}" can't be a region name (letters, digits, spaces and - _ . only, up to 60)`);
-      const b = cleanBox(box, m.width, m.height);
-      if (!b) throw new Error(`screenshot ${i + 1}: region "${n}" is not a box on the image`);
-      regions[n] = b;
-    }
-    return { upload: m.id, app: String(s.app || '').trim().slice(0, 60), note: String(s.note || '').trim().slice(0, 1000), regions };
+    return { upload: m.id, app: String(s.app || '').trim().slice(0, 60), note: String(s.note || '').trim().slice(0, 1000), regions: cleanRegions(s.regions, m, i),
+      replaces: typeof s.replaces === 'string' && current.some(c => c.image === s.replaces) ? s.replaces : null };
   });
+}
+
+function cleanRegions(given, m, i) {
+  const regions = {};
+  for (const [name, box] of Object.entries(given && typeof given === 'object' ? given : {}).slice(0, 60)) {
+    const n = String(name).trim();
+    if (!REGION_NAME.test(n)) throw new Error(`screenshot ${i + 1}: "${n}" can't be a region name (letters, digits, spaces and - _ . only, up to 60)`);
+    const b = cleanBox(box, m.width, m.height);
+    if (!b) throw new Error(`screenshot ${i + 1}: region "${n}" is not a box on the image`);
+    regions[n] = b;
+  }
+  return regions;
+}
+
+const sidecar = (specDir, image) => { try { return JSON.parse(readFileSync(join(specDir, `${image}.regions.json`), 'utf8')); } catch { return { regions: {}, words: [] }; } };
+
+/** A finished video's screenshots, with what the editor needs (text read from them, regions). */
+export function jobScreens(specDir, screens, urlFor) {
+  return (screens || []).map(sc => {
+    const side = sidecar(specDir, sc.image);
+    const words = Array.isArray(side.words) ? side.words : [];
+    return { ...sc, keep: sc.image, url: urlFor(sc.image), words, phrases: phrases(words), regions: side.regions || {}, ocr: 'ok' };
+  });
+}
+
+/**
+ * Change a finished video's screenshots. Files are never overwritten or deleted, so earlier versions of the
+ * spec still build; new screenshots get new names. Returns {screens, changes}: the new job.screens, and
+ * plain sentences saying what changed, for the AI.
+ */
+export function updateScreens(specDir, current, list) {
+  mkdirSync(join(specDir, 'shots'), { recursive: true });
+  const taken = new Set(existsSync(join(specDir, 'shots')) ? readdirSync(join(specDir, 'shots')) : []);
+  const screens = list.map((s, i) => {
+    if (s.keep) {
+      const had = current.find(c => c.image === s.keep);
+      const side = sidecar(specDir, had.image);
+      writeFileSync(join(specDir, `${had.image}.regions.json`), JSON.stringify({ ...side, width: had.width, height: had.height, regions: s.regions }, null, 1));
+      return { image: had.image, app: s.app, note: s.note, width: had.width, height: had.height };
+    }
+    const m = uploadMeta(s.upload);
+    const hash = createHash('sha256').update(readFileSync(uploadFile(m.id))).digest('hex').slice(0, 6);
+    let name = `${String(i + 1).padStart(2, '0')}-${slug(m.name)}-${hash}.${m.ext}`;
+    for (let n = 2; taken.has(name); n++) name = `${String(i + 1).padStart(2, '0')}-${slug(m.name)}-${hash}-${n}.${m.ext}`;
+    taken.add(name);
+    const image = `shots/${name}`;
+    copyFileSync(uploadFile(m.id), join(specDir, image));
+    writeFileSync(join(specDir, `${image}.regions.json`), JSON.stringify({ width: m.width, height: m.height, regions: s.regions, words: m.words }, null, 1));
+    return { image, app: s.app, note: s.note, width: m.width, height: m.height, replaces: s.replaces || null };
+  });
+  // what changed, in words the AI can act on
+  const changes = [];
+  const kept = new Set(screens.filter((_, i) => list[i].keep).map(sc => sc.image));
+  screens.forEach((sc, i) => {
+    if (list[i].keep) {
+      const before = current.findIndex(c => c.image === sc.image);
+      if (before !== i) changes.push(`${sc.image} moved from position ${before + 1} to ${i + 1}.`);
+      const was = current[before];
+      if (was.note !== sc.note && sc.note) changes.push(`${sc.image} has a new note: ${sc.note}`);
+      if (was.app !== sc.app) changes.push(`${sc.image} is now titled "${sc.app}".`);
+    } else if (sc.replaces && current.some(c => c.image === sc.replaces)) {
+      changes.push(`${sc.image} replaces ${sc.replaces} (position ${i + 1}): point at what is on the new screenshot, and change every component that used ${sc.replaces} to use ${sc.image}.`);
+    } else changes.push(`${sc.image} is new, at position ${i + 1}: use it where it fits the walkthrough${sc.note ? ` (${sc.note})` : ''}.`);
+    delete sc.replaces;
+  });
+  const replaced = new Set(list.map(s => s.replaces).filter(Boolean));
+  for (const c of current) if (!kept.has(c.image) && !replaced.has(c.image)) changes.push(`${c.image} was removed: take out what showed it, and keep the walkthrough making sense without it.`);
+  return { screens, changes };
 }
 
 /** Copy the screens into the job's spec folder. Returns job.screens: [{image, app, note, width, height}]. */
