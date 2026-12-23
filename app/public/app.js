@@ -108,7 +108,7 @@ async function newView() {
     if (b.kind === 'walkthrough') {
       if (screens.busy()) { $('#new-hint').textContent = 'Wait for the screenshots to finish uploading.'; return; }
       b.screens = screens.list();
-      if (!b.screens.length) { $('#new-hint').textContent = 'Add at least one screenshot of the software.'; $('#dropzone').focus(); return; }
+      if (!b.screens.length) { $('#new-hint').textContent = 'Add at least one screenshot of the software.'; $('#screens-box [data-r=drop]').focus(); return; }
     }
     const btn = form.querySelector('button[type=submit]'); btn.disabled = true; $('#new-hint').textContent = 'Starting…';
     try { const job = await post('/api/jobs', b); location.hash = `#/job/${job.id}`; }
@@ -131,10 +131,7 @@ const PLACEHOLDER = {
 const regionSlug = (s) => String(s).trim().replace(/[^A-Za-z0-9 _.-]+/g, '-').replace(/^[^A-Za-z0-9]+/, '').slice(0, 60);
 
 function setupScreens(cfg, form) {
-  const box = $('#screens-box'), listEl = $('#screen-list'), drop = $('#dropzone');
-  $('#max-screens').textContent = cfg.maxScreens;
-  let shots = [], uploading = 0;
-
+  const box = $('#screens-box');
   const kindChanged = () => {
     const kind = form.elements.kind.value;
     box.hidden = kind !== 'walkthrough';
@@ -143,11 +140,25 @@ function setupScreens(cfg, form) {
   };
   for (const r of $$('input[name=kind]')) r.onchange = kindChanged;
   kindChanged();
+  return mountScreens(box, cfg);
+}
+
+/**
+ * The screenshot list: add (file, drop, paste), replace, reorder, remove, notes and regions.
+ * `initial` holds a finished video's screenshots ({keep, url, width, height, words, app, note, regions}).
+ */
+function mountScreens(box, cfg, initial = [], onChange = () => {}) {
+  box.replaceChildren($('#tpl-screens').content.cloneNode(true));
+  const r = (n) => box.querySelector(`[data-r=${n}]`);
+  const listEl = r('list'), drop = r('drop'), replaceInput = r('replace');
+  r('max').textContent = cfg.maxScreens;
+  let shots = initial.map(s => ({ ...s })), uploading = 0, replacing = -1;
 
   const meta = (s) => {
     const n = Object.keys(s.regions).length;
     const read = s.ocr === 'ok' ? `${s.words.length} word${s.words.length === 1 ? '' : 's'} of text read` : `<span class="warn">text not read: ${esc(s.ocr)}</span>`;
-    return `${s.width}×${s.height} · ${read} · ${n ? `${n} region${n === 1 ? '' : 's'}: ${Object.keys(s.regions).map(esc).join(', ')}` : 'no regions'}`;
+    const tag = s.keep ? '' : s.replaces ? ' · <span class="tag">replaces the earlier one</span>' : initial.length ? ' · <span class="tag">new</span>' : '';
+    return `${s.width}×${s.height} · ${read} · ${n ? `${n} region${n === 1 ? '' : 's'}: ${Object.keys(s.regions).map(esc).join(', ')}` : 'no regions'}${tag}`;
   };
   const draw = () => {
     listEl.innerHTML = shots.map((s, i) => s.pending ? `<li class="shot pending"><div class="thumb"><span class="spin"></span></div><div class="shot-body"><b>${esc(s.name)}</b><p class="hint">Uploading and reading the text…</p></div></li>`
@@ -157,13 +168,14 @@ function setupScreens(cfg, form) {
           <label>App or window title <input data-f="app" value="${esc(s.app)}" maxlength="60" placeholder="e.g. Excel: sales.xlsx"></label>
           <label><span>What happens on this screen <span class="opt">helps the AI</span></span><textarea data-f="note" rows="2" maxlength="1000" placeholder="e.g. Click Insert, then PivotTable. The Create PivotTable box opens.">${esc(s.note)}</textarea></label>
           <div class="shot-foot"><span class="hint">${meta(s)}</span>
-            <span class="btns"><button type="button" class="small" data-a="regions">Mark regions…</button><button type="button" class="small" data-a="up" ${i ? '' : 'disabled'} aria-label="Move up">↑</button><button type="button" class="small" data-a="down" ${i < shots.length - 1 ? '' : 'disabled'} aria-label="Move down">↓</button><button type="button" class="small danger" data-a="remove">Remove</button></span></div>
+            <span class="btns"><button type="button" class="small" data-a="regions">Mark regions…</button><button type="button" class="small" data-a="replace">Replace…</button><button type="button" class="small" data-a="up" ${i ? '' : 'disabled'} aria-label="Move up">↑</button><button type="button" class="small" data-a="down" ${i < shots.length - 1 ? '' : 'disabled'} aria-label="Move down">↓</button><button type="button" class="small danger" data-a="remove">Remove</button></span></div>
         </div></li>`).join('');
     drop.classList.toggle('compact', shots.length > 0);
+    onChange();
   };
   listEl.oninput = (e) => {
     const li = e.target.closest('.shot'), f = e.target.dataset.f;
-    if (li && f) shots[+li.dataset.i][f] = e.target.value;
+    if (li && f) { shots[+li.dataset.i][f] = e.target.value; onChange(); }
   };
   listEl.onclick = (e) => {
     const btn = e.target.closest('[data-a]'), li = e.target.closest('.shot'); if (!btn || !li) return;
@@ -171,45 +183,101 @@ function setupScreens(cfg, form) {
     if (a === 'remove') shots.splice(i, 1);
     if (a === 'up' && i > 0) [shots[i - 1], shots[i]] = [shots[i], shots[i - 1]];
     if (a === 'down' && i < shots.length - 1) [shots[i + 1], shots[i]] = [shots[i], shots[i + 1]];
+    if (a === 'replace') { replacing = i; replaceInput.click(); return; }
     if (a === 'regions') return regionEditor(shots[i], i, draw);
     draw();
   };
 
+  async function upload(file, slot) {
+    uploading++; draw();
+    try {
+      const res = await api('/api/screens', { method: 'POST', body: file, headers: { 'Content-Type': 'application/octet-stream', 'X-Filename': encodeURIComponent(slot.name) } });
+      Object.assign(slot, res, { pending: false, upload: res.id, regions: {} });
+      if (res.ocr !== 'ok') toast(`The text on ${slot.name} could not be read. You can still mark regions by hand.`, 'bad');
+      return true;
+    } catch (err) { toast(err.message, 'bad'); return false; }
+    finally { uploading--; }
+  }
+  const usable = (f) => /^image\/(png|jpeg|webp)$/.test(f.type) && (f.size <= cfg.maxScreenMB * 1048576 || (toast(`${f.name} is larger than ${cfg.maxScreenMB} MB`, 'bad'), false));
   async function add(files) {
     files = [...files].filter(f => /^image\/(png|jpeg|webp)$/.test(f.type));
     if (!files.length) return toast('Use PNG, JPEG or WebP screenshots', 'bad');
     const room = cfg.maxScreens - shots.length;
     if (files.length > room) toast(`Only ${cfg.maxScreens} screenshots per video; ${files.length - room} not added`, 'bad');
-    for (const file of files.slice(0, Math.max(0, room))) {
-      if (file.size > cfg.maxScreenMB * 1048576) { toast(`${file.name} is larger than ${cfg.maxScreenMB} MB`, 'bad'); continue; }
-      const slot = { pending: true, name: file.name || 'pasted screenshot' };
-      shots.push(slot); uploading++; draw();
-      try {
-        const r = await api('/api/screens', { method: 'POST', body: file, headers: { 'Content-Type': 'application/octet-stream', 'X-Filename': encodeURIComponent(slot.name) } });
-        const prevApp = [...shots].reverse().find(s => !s.pending && s.app)?.app || '';
-        Object.assign(slot, r, { pending: false, upload: r.id, app: prevApp, note: '', regions: {} });
-        if (r.ocr !== 'ok') toast(`The text on ${slot.name} could not be read. You can still mark regions by hand.`, 'bad');
-      } catch (err) { shots.splice(shots.indexOf(slot), 1); toast(err.message, 'bad'); }
-      uploading--; draw();
+    for (const file of files.slice(0, Math.max(0, room)).filter(usable)) {
+      const prevApp = [...shots].reverse().find(s => !s.pending && s.app)?.app || '';
+      const slot = { pending: true, name: file.name || 'pasted screenshot', app: prevApp, note: '' };
+      shots.push(slot);
+      if (!await upload(file, slot)) shots.splice(shots.indexOf(slot), 1);
+      draw();
     }
   }
-  $('#screen-files').onchange = (e) => { add(e.target.files); e.target.value = ''; };
+  replaceInput.onchange = async (e) => {
+    const file = e.target.files[0]; e.target.value = '';
+    const old = shots[replacing]; if (!file || !old || !usable(file)) return;
+    // keeps the title and note; the regions too when the new screenshot is the same size (same window, same layout)
+    const slot = { pending: true, name: file.name || 'pasted screenshot', app: old.app, note: old.note, replaces: old.keep || old.replaces || null };
+    shots[replacing] = slot;
+    if (!await upload(file, slot)) shots[shots.indexOf(slot)] = old;
+    else if (slot.width === old.width && slot.height === old.height && Object.keys(old.regions || {}).length) {
+      slot.regions = { ...old.regions };
+      toast('Same size as before, so its regions were kept. Check them with Mark regions…');
+    }
+    draw();
+  };
+  r('files').onchange = (e) => { add(e.target.files); e.target.value = ''; };
   drop.ondragover = (e) => { e.preventDefault(); drop.classList.add('over'); };
   drop.ondragleave = () => drop.classList.remove('over');
   drop.ondrop = (e) => { e.preventDefault(); drop.classList.remove('over'); add(e.dataTransfer.files); };
-  // paste a screenshot anywhere on the page while making a walkthrough
+  // paste a screenshot anywhere on the page while the list is showing
   const onPaste = (e) => {
-    if (box.hidden || !document.body.contains(box)) return;
+    if (box.hidden || !document.body.contains(box) || document.querySelector('dialog[open]')) return;
     const files = [...(e.clipboardData?.files || [])].filter(f => f.type.startsWith('image/'));
     if (files.length) { e.preventDefault(); add(files); }
   };
   document.addEventListener('paste', onPaste);
   window.addEventListener('hashchange', () => document.removeEventListener('paste', onPaste), { once: true });
+  draw();
 
   return {
     busy: () => uploading > 0,
-    list: () => shots.filter(s => !s.pending).map(s => ({ upload: s.upload, app: s.app, note: s.note, regions: s.regions })),
+    list: () => shots.filter(s => !s.pending).map(s => s.keep ? { keep: s.keep, app: s.app, note: s.note, regions: s.regions }
+      : { upload: s.upload, app: s.app, note: s.note, regions: s.regions, ...(s.replaces ? { replaces: s.replaces } : {}) }),
+    /** True when screenshots were added, replaced, moved or removed (not just notes or regions). */
+    structural: () => shots.length !== initial.length || shots.some((s, i) => s.keep !== initial[i].keep),
   };
+}
+
+/** Change a finished walkthrough's screenshots, then let the AI update the video (or just save notes and regions). */
+async function editScreens(job) {
+  const card = $('#shots-card');
+  card.innerHTML = '<p class="hint">Loading…</p>';
+  const [cfg, { screens }] = await Promise.all([api('/api/config'), api(`/api/jobs/${job.id}/screens`)]);
+  card.innerHTML = `<h3>Change screenshots</h3>
+    <p class="hint">Add, replace, reorder or remove screenshots, or change their notes and regions. Replacing keeps a screenshot's place in the video. Your earlier versions keep their own screenshots.</p>
+    <section class="screens" id="shots-edit"></section>
+    <form class="form" id="shots-form">
+      <label><span>Anything else to change? <span class="opt">optional</span></span><textarea name="instruction" rows="2" maxlength="2000" placeholder="e.g. the new screenshot shows the Values box: add a step that drags Sales into it"></textarea></label>
+      <div class="actions wrap"><button type="submit" class="primary">Update the video</button><button type="button" id="shots-save">Save notes and regions only</button><button type="button" id="shots-cancel">Cancel</button>
+        <span class="hint" id="shots-hint">The AI is told exactly what changed. You'll see the new storyboard before it renders.</span></div>
+    </form>`;
+  let ed = null;
+  ed = mountScreens($('#shots-edit'), cfg, screens, () => { const b = $('#shots-save'); if (b && ed) b.disabled = ed.structural(); });
+  $('#shots-save').disabled = false;
+  const send = async (update) => {
+    if (ed.busy()) return ($('#shots-hint').textContent = 'Wait for the screenshots to finish uploading.');
+    const list = ed.list();
+    if (!list.length) return ($('#shots-hint').textContent = 'A walkthrough needs at least one screenshot.');
+    $$('#shots-form button').forEach(b => { b.disabled = true; });
+    try {
+      await api(`/api/jobs/${job.id}/screens`, { method: 'PUT', body: JSON.stringify({ screens: list, update, instruction: $('#shots-form').elements.instruction.value }) });
+      toast(update ? 'Updating the video with the new screenshots' : 'Saved');
+      route();
+    } catch (err) { $('#shots-hint').textContent = err.message; $$('#shots-form button').forEach(b => { b.disabled = false; }); $('#shots-save').disabled = ed.structural(); }
+  };
+  $('#shots-form').onsubmit = (e) => { e.preventDefault(); send(true); };
+  $('#shots-save').onclick = () => send(false);
+  $('#shots-cancel').onclick = () => route();
 }
 
 /** Draw and name boxes on a screenshot, or turn text found on it into a region. Edits shot.regions in place. */
@@ -373,6 +441,9 @@ async function jobView(id) {
         ${canChange ? `<div class="card"><h3>Change it</h3>
           <form id="revise" class="form"><textarea name="instruction" rows="3" placeholder="${job.screens?.length ? 'e.g. zoom in on the Values box in beat 4, number the steps, and add the Ctrl+T shortcut' : 'e.g. slow down beat 3, say “cluster IP” instead of “virtual IP”, and drop the last diagram'}"></textarea>
           <div class="actions"><button type="submit">Make this change</button><span class="hint">One AI call (plus fixes if a check fails). You'll see the new storyboard before it renders; earlier versions stay under Versions.</span></div></form></div><br>` : ''}
+        ${job.screens?.length ? `<div class="card" id="shots-card"><h3>Screenshots <span class="opt">${job.screens.length}</span></h3>
+          <div class="job-shots">${job.screens.map((sc, i) => `<a href="${sc.url}" target="_blank" title="${esc(sc.note || sc.image)}"><img src="${sc.url}" alt="Screenshot ${i + 1}" loading="lazy"><span>${i + 1}${sc.app ? ` · ${esc(sc.app)}` : ''}</span></a>`).join('')}</div>
+          ${canChange ? `<div class="btns"><button id="edit-shots">Change screenshots…</button></div>` : ''}</div><br>` : ''}
         <div class="card">
           <div class="tabs"><button data-tab="events">Progress</button><button data-tab="versions">Versions${job.versions.length ? ` (${job.versions.length})` : ''}</button><button data-tab="spec">Spec</button><button data-tab="renderer">Renderer log</button></div>
           <div id="tab"></div>
@@ -380,7 +451,6 @@ async function jobView(id) {
       </div>
       <div>
         ${job.summary ? `<div class="card"><h3>Summary</h3>${esc(job.summary)}</div><br>` : ''}
-        ${job.screens?.length ? `<div class="card"><h3>Screenshots <span class="opt">${job.screens.length}</span></h3><div class="job-shots">${job.screens.map((sc, i) => `<a href="${sc.url}" target="_blank" title="${esc(sc.note || sc.image)}"><img src="${sc.url}" alt="Screenshot ${i + 1}" loading="lazy"><span>${i + 1}${sc.app ? ` · ${esc(sc.app)}` : ''}</span></a>`).join('')}</div></div><br>` : ''}
         ${out?.mp4 ? `<div class="card" id="publish"><h3>Ready to publish</h3><p class="hint">Loading…</p></div><br>` : ''}
         ${!vertical && !active && job.files.spec && job.source !== 'manual' ? `<div class="card"><h3>Vertical version</h3><p class="hint">Re-lays this video out for Shorts, Reels and TikTok (9:16) as a new video. One AI call.</p><div class="btns"><button id="make-vertical">Make a vertical version</button></div></div><br>` : ''}
         ${out?.contactSheet ? `<div class="card"><h3>Key frames</h3><img class="sheet" src="${outp('contactSheet')}" alt="contact sheet"></div><br>` : ''}
@@ -448,6 +518,7 @@ async function jobView(id) {
 
   $('#retry')?.addEventListener('click', async () => { await post(`/api/jobs/${id}/retry`); route(); });
   $('#approve')?.addEventListener('click', async (e) => { e.target.disabled = true; try { await post(`/api/jobs/${id}/approve`); route(); } catch (err) { toast(err.message, 'bad'); e.target.disabled = false; } });
+  if ($('#edit-shots')) $('#edit-shots').onclick = () => editScreens(job);
   $('#make-vertical')?.addEventListener('click', async (e) => {
     e.target.disabled = true;
     try { const j = await post(`/api/jobs/${id}/vertical`); location.hash = `#/job/${j.id}`; } catch (err) { toast(err.message, 'bad'); e.target.disabled = false; }
@@ -475,7 +546,9 @@ async function loadStoryboard(job, active) {
       <div class="bt">
         <div class="bm"><b>Beat ${b.n}</b> · ${mmss(b.start)}–${mmss(b.end)} · ${esc(b.sceneTitle)}</div>
         <textarea data-n="${b.n}" data-orig="${esc(b.say)}" rows="3" ${editable ? '' : 'disabled'}>${esc(b.say)}</textarea>
-        <div class="shows">${b.shows.map(s => `<span title="appears when this word is said">“${esc(s.at)}”</span> → ${s.show.map(esc).join(', ')}`).join('<br>')}</div>
+        <div class="shows">${b.shows.map(s => `<span title="happens when this word is said">“${esc(s.at)}”</span> → ${[
+          s.show?.length ? s.show.map(esc).join(', ') : '', s.hide?.length ? `hide ${s.hide.map(esc).join(', ')}` : '', s.zoom ? esc(s.zoom) : '', s.move ? esc(s.move) : '',
+        ].filter(Boolean).join(' · ')}`).join('<br>')}</div>
       </div>
     </div>`).join('');
   const save = $('#save-narration');

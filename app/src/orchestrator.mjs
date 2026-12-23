@@ -19,7 +19,7 @@ import { callJson } from './llm.mjs';
 import { draftMessages, reviseMessages, repairMessages, VERTICAL_INSTRUCTION } from './prompts.mjs';
 import { normalize, checkDraft, lookOf } from './checks.mjs';
 import { save, event, jobDir, writeAtomic, readJsonFile, draftPath, hasDraft, QUEUE, createJob } from './jobs.mjs';
-import { screensCatalog, copyShots } from './screens.mjs';
+import { screensCatalog, copyShots, updateScreens } from './screens.mjs';
 
 const REPAIRABLE = new Set(['compute', 'bind', 'timeline', 'compile', 'qa']);
 const IMAGE = /\.(png|jpe?g|webp|svg)$/i;
@@ -238,14 +238,34 @@ function resetForNewBuild(job) {
 }
 
 /** Change the video as described, using the AI. */
-export function startRevision(job, instruction) {
+export function startRevision(job, instruction, label = `Change: ${instruction}`) {
   const current = currentSpec(job);
   if (!current) throw new Error('this video has no spec yet');
   job.source = 'ai';
   job.look = lookOf(current.spec);
   resetForNewBuild(job);
   event(job, `Change requested: ${instruction}`);
-  return () => runJob(job, { kind: 'revise', instruction, current, label: `Change: ${instruction}` });
+  return () => runJob(job, { kind: 'revise', instruction, current, label });
+}
+
+/**
+ * New, replaced, reordered or removed screenshots on a walkthrough. With `update`, the AI updates the video
+ * to match (told exactly what changed); without, only notes, titles and regions may change, and nothing rebuilds.
+ */
+export function startScreensChange(job, list, { update = true, note = '' } = {}) {
+  const structural = list.length !== (job.screens || []).length || list.some((s, i) => !s.keep || s.keep !== job.screens[i].image);
+  if (!update && structural) throw new Error('adding, replacing, moving or removing screenshots changes the video: use "Update the video"');
+  const { screens, changes } = updateScreens(specDir(job), job.screens || [], list);
+  job.screens = screens;
+  if (!update) { save(job); event(job, 'Screenshot notes and regions saved'); return null; }
+  if (!changes.length && !note) throw new Error('nothing changed');
+  const instruction = [
+    ...(changes.length ? ['The screenshots of this walkthrough changed:', ...changes.map(c => `- ${c}`)] : []),
+    ...(note ? [`The user also asks: ${note}`] : []),
+    'Keep everything else as it is.',
+  ].join('\n');
+  const n = changes.length;
+  return startRevision(job, instruction, `Screenshots: ${n ? `${n} change${n === 1 ? '' : 's'}` : 'notes'}${note ? ` + "${note.slice(0, 80)}"` : ''}`);
 }
 
 /** Replace the narration of some beats (numbered across the whole video), then rebuild; the AI only fixes anchors if needed. */

@@ -30,6 +30,7 @@ function walkthrough(image, typo) {
 }
 function variant(kind, image) {
   if (kind === 'walk-draft' || kind === 'walk-good') return walkthrough(image, kind === 'walk-draft');
+  if (kind === 'walk-revised') return { ...walkthrough(image, false), changes: ['Pointed the walkthrough at the new screenshot'] };
   const spec = clone(good);
   const comps = spec.scenes[0].components, beats = spec.scenes[0].beats;
   if (kind === 'bad-anchor') beats[0].do[2].at = 'balancr';                                    // not in the narration
@@ -47,6 +48,7 @@ function kindOf(messages) {
   if (/You help plan/.test(sys)) return 'brief';
   const stage = /at the "([a-z]+)" stage/.exec(last)?.[1];
   if (/Screenshots you can use/.test(first) && !/^Here is an existing video/.test(first)) return stage ? 'walk-good' : 'walk-draft';
+  if (/^Here is an existing video/.test(first) && /Screenshots you can use/.test(first) && !/Turn this into a vertical/.test(first)) return 'walk-revised';
   if (/^Here is an existing video/.test(first)) return /Turn this into a vertical/.test(first) ? 'vertical' : 'revised';
   if (!stage) return 'bad-anchor';
   return stage === 'validate' ? 'overlap' : 'good';
@@ -74,7 +76,7 @@ export function startMock(port = 4010) {
     const last = body.messages.at(-1).content;
     const first = body.messages.find(m => m.role === 'user')?.content || '';
     calls.push({ kind, repair: /failed checks/.test(last), stageInPrompt: /at the "([a-z]+)" stage/.exec(last)?.[1] || null,
-      walkRules: /# Software walkthroughs/.test(body.messages[0].content), catalog: /Screenshots you can use/.test(first) ? first.slice(first.indexOf('Screenshots you can use')) : null, problems: /failed checks/.test(last) ? last : null });
+      walkRules: /# Software walkthroughs/.test(body.messages[0].content), request: first.slice(first.indexOf('The user\'s change request:')), catalog: /Screenshots you can use/.test(first) ? first.slice(first.indexOf('Screenshots you can use')) : null, problems: /failed checks/.test(last) ? last : null });
     const out = variant(kind, /image: (shots\/\S+)/.exec(first)?.[1]);
     if (kind === 'revised') out.changes = ['Reworded the last beat'];
     const content = JSON.stringify(out);

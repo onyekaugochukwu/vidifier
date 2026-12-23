@@ -38,7 +38,7 @@ export function writeStoryboard(spec, theme, timeline, qaFrames, buildDir) {
     return {
       n: i + 1, scene: b.scene, sceneTitle: sceneTitle(scene), beatInScene: b.index + 1,
       start: b.start, end: b.end, say: beat.say,
-      shows: (beat.do || []).map(a => ({ at: a.at, show: a.show })),
+      shows: (beat.do || []).map(describeAction),
       frame: relative(buildDir, out), frameTime: f.t,
     };
   });
@@ -112,4 +112,15 @@ export function writeExports(spec, theme, timeline, speech, mp4, buildDir) {
   ff(['-ss', t.toFixed(3), '-i', mp4, '-frames:v', '1', '-vf', `scale=${tw}:${th}`, '-q:v', '2', join(dir, 'thumbnail.jpg')]);
   log('exports', `${cues.length} caption cues, ${chapters.length} chapter(s), thumbnail at ${t.toFixed(1)}s`);
   return { captionsSrt: join(dir, 'captions.srt'), captionsVtt: join(dir, 'captions.vtt'), chapters: join(dir, 'chapters.json'), thumbnail: join(dir, 'thumbnail.jpg') };
+}
+
+// What an action does, for the storyboard: what appears or fades out, and (walkthroughs) zooms and pointer moves.
+const refText = (r) => r.region !== undefined ? `region ${r.region}` : r.text !== undefined ? `"${r.text}"` : r.box ? `[${r.box.join(', ')}]` : 'the middle';
+function describeAction(a) {
+  const out = { at: a.at };
+  if (a.show) out.show = a.show;
+  if (a.hide) out.hide = a.hide;
+  if (a.zoom) out.zoom = a.zoom.all ? `zoom out on ${a.zoom.screen}` : `zoom in on ${refText(a.zoom)}`;
+  if (a.move) out.move = `pointer to ${refText(a.move)}${a.move.click ? ', click' : ''}`;
+  return out;
 }

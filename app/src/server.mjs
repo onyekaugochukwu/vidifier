@@ -8,7 +8,7 @@ import { createHash } from 'node:crypto';
 import YAML from 'yaml';
 import { config, availableProviders } from './config.mjs';
 import { createJob, getJob, listJobs, deleteJob, save, event, jobDir, ACTIVE, recoverInterrupted, writeAtomic, draftPath, readJsonFile, QUEUE } from './jobs.mjs';
-import { runJob, retryJob, enqueue, approveJob, startRevision, startNarrationEdit, startRebuild, startVerticalVersion } from './orchestrator.mjs';
+import { runJob, retryJob, enqueue, approveJob, startRevision, startNarrationEdit, startRebuild, startVerticalVersion, startScreensChange } from './orchestrator.mjs';
 import { getSettings, updateSettings, saveLogo, removeLogo, logoPath, hasBrand, lookForJob, savePreset, deletePreset, VOICES, TERM } from './settings.mjs';
 import { extractMaterial, clip, MATERIAL_TYPES, MAX_MATERIAL_CHARS } from './material.mjs';
 import { streamExportZip, publishText, outputPath } from './exports.mjs';
@@ -17,7 +17,7 @@ import { callJson } from './llm.mjs';
 import { briefFromMaterialMessages, BRIEF_KEYS } from './prompts.mjs';
 import * as accounts from './accounts.mjs';
 import * as aikeys from './aikeys.mjs';
-import { saveUpload, uploadMeta, uploadFile, cleanScreens, attachScreens, MAX_SCREENS, MAX_UPLOAD_BYTES } from './screens.mjs';
+import { saveUpload, uploadMeta, uploadFile, cleanScreens, attachScreens, jobScreens, MAX_SCREENS, MAX_UPLOAD_BYTES } from './screens.mjs';
 const { AuthError } = accounts;
 
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml',
@@ -426,6 +426,29 @@ const server = http.createServer(async (req, res) => {
           job.provider = alt.id;
         }
         try { enqueue(startRevision(job, instruction)); } catch (e) { return bad(res, e.message); }
+        return send(res, 200, view(job, true, who));
+      }
+
+      if (action === '/screens' && req.method === 'GET') {
+        return send(res, 200, { screens: jobScreens(join(jobDir(job.id), 'spec'), job.screens, (img) => `/api/jobs/${job.id}/file?p=${encodeURIComponent('spec/' + img)}`) });
+      }
+      if (action === '/screens' && req.method === 'PUT') {
+        if (ACTIVE.has(job.status)) return bad(res, 'the job is still running', 409);
+        if (!job.screens?.length) return bad(res, 'this video has no screenshots');
+        const b = await body(req);
+        let list;
+        try { list = cleanScreens(b.screens, { specDir: join(jobDir(job.id), 'spec'), current: job.screens }); } catch (e) { return bad(res, e.message); }
+        if (!list.length) return bad(res, 'a walkthrough needs at least one screenshot');
+        const update = b.update !== false;
+        if (update && !config.providers[job.provider]?.apiKey) {
+          const alt = availableProviders()[0];
+          if (!alt) return bad(res, 'no AI provider has an API key configured');
+          job.provider = alt.id;
+        }
+        try {
+          const run = startScreensChange(job, list, { update, note: String(b.instruction || '').trim().slice(0, 2000) });
+          if (run) enqueue(run);
+        } catch (e) { return bad(res, e.message); }
         return send(res, 200, view(job, true, who));
       }
 

@@ -131,6 +131,12 @@ What the video can do on a screenshot:
 
 The layout checks also fail if a zoom would push a highlight off the visible part of the screenshot. *Change it* and *Make a vertical version* work as for any other video, and the screenshots carry over.
 
+**Changing the screenshots later.** On a walkthrough's page, *Change screenshots…* opens the same list. You can add, replace, reorder or remove screenshots, and edit their notes and regions:
+- **Update the video** asks the AI to bring the video in line, telling it exactly which screenshot was added, replaced, moved or removed. You can add anything else you want changed. You see the new storyboard before it renders, as with any change.
+- **Save notes and regions only** keeps the video as it is. This is useful before asking for a change in *Change it*.
+
+Replacing a screenshot keeps its place in the video. If the new one is the same size, its regions are kept too. Screenshot files are never overwritten, so earlier versions under *Versions* still rebuild with the screenshots they used.
+
 ### People and sign-in
 - Everyone has their own sign-in. **Makers** make videos and change their own, plus voice and brand settings. **Admins** can also change anyone's videos and manage people, AI keys and storage. Everyone can watch and download every video, and the Videos page shows who made each.
 - **Adding someone:** People → *Add a person* gives a one-time link (valid for 3 days) that you send them. They choose their own password, at least 12 characters. A forgotten password works the same way: *Edit* → *Make a new sign-in link*. Vidifier sends no email.
@@ -212,7 +218,7 @@ cd app && npm ci && npm test   # starts a mock AI, the renderer worker and the a
 ## Limitations
 
 - Supported visuals are what the renderer's components can draw: computation graphs, node/edge diagrams, equations, code panels, tensors, highlights and notes, plus your screenshots for software walkthroughs. Briefs that need photos, screen recordings or 3D won't come out as hoped.
-- Walkthroughs use still screenshots: a dialog opening or a menu dropping down needs its own screenshot. Text reading is English-only and can miss very small or low-contrast labels; mark those as regions. Screenshots are added when the video is made; to use a different one later, make a new video.
+- Walkthroughs use still screenshots: a dialog opening or a menu dropping down needs its own screenshot. Text reading is English-only and can miss very small or low-contrast labels; mark those as regions. Screenshots can be changed later from the video's page.
 - Narration voices are Kokoro's English voices (offline). Other languages are not supported yet.
 - The AI decides the content. The checks guarantee the video is *well-formed* (it renders, is readable, nothing overlaps, and timing matches the narration), but not that every statement is true. Read the spec, or watch the video, before publishing.
 - Renders run one at a time; extra jobs queue. A voice sample waits if a render is running.

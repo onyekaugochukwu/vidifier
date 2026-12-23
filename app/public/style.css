@@ -338,3 +338,6 @@ kbd { font: 12px var(--mono); border: 1px solid var(--line-2); border-bottom-wid
 .job-shots img { width: 100%; border: 1px solid var(--line); border-radius: 6px; }
 .shot-foot .btns, .rd-list .btns { margin: 0; }
 .shot .thumb { width: 100%; align-self: start; }
+.shot .tag { color: var(--accent); font-weight: 600; }
+#shots-card .screens { margin: 12px 0; }
+.actions.wrap { flex-wrap: wrap; }
